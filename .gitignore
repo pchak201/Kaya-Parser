@@ -1,0 +1,22 @@
+# Environment variables and secrets
+.env
+.env.*
+
+# Generated timetable data
+timetable.json
+timetable.tmp
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Virtual environment
+.venv/
+venv/
+
+# IDE settings
+.vscode/
+
+# Operating system files
+.DS_Store
+Thumbs.db

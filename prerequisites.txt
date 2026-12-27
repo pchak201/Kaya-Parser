@@ -1,1 +1,5 @@
-beautifulsoup4
+beautifulsoup4 library
+requests library
+
+py -m pip install requests beautifulsoup4
+pip install python-dotenv
