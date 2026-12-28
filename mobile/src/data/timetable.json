@@ -1,0 +1,350 @@
+{
+    "last_updated":  "2026-12-28T17:31:00+05:30",
+    "student_name":  "Priyangshu Chakraborty",
+    "email":  "24051196@kiit.ac.in",
+    "roll_number":  "24051196",
+    "section":  "CS53",
+    "semester":  "6",
+    "academic_session":  "2027 Spring",
+    "year":  "2027",
+    "term":  "Spring",
+    "timetable_published":  "14 Dec, 12:44 PM",
+    "holidays": [],
+    "classes":  [
+                    {
+                        "course":  "CC",
+                        "course_name":  "Cloud Computing",
+                        "section":  "S6-CC8",
+                        "faculty":  "Dr. Shaswati Patra",
+                        "faculty_code":  "104524",
+                        "faculty_mobile":  "7750957950",
+                        "day":  "Monday",
+                        "time":  "P2 | 09:00-10:00",
+                        "room":  "C25-A108",
+                        "type":  "PE",
+                        "support_staff":  [
+
+                                          ]
+                    },
+                    {
+                        "course":  "ML",
+                        "course_name":  "Machine Learning",
+                        "section":  "S6-CS53",
+                        "faculty":  "Mr. Abinas Panda",
+                        "faculty_code":  "106690",
+                        "faculty_mobile":  "7504307880",
+                        "day":  "Monday",
+                        "time":  "P4 | 11:00-12:00",
+                        "room":  "C25-B213",
+                        "type":  "CORE",
+                        "support_staff":  [
+
+                                          ]
+                    },
+                    {
+                        "course":  "AI",
+                        "course_name":  "Artificial Intelligence",
+                        "section":  "S6-CS53",
+                        "faculty":  "Dr. Sunil Kumar Gouda",
+                        "faculty_code":  "107062",
+                        "faculty_mobile":  "8895287572",
+                        "day":  "Monday",
+                        "time":  "P5 | 12:00-13:00",
+                        "room":  "C25-B213",
+                        "type":  "CORE",
+                        "support_staff":  [
+
+                                          ]
+                    },
+                    {
+                        "course":  "AIL",
+                        "course_name":  "Artificial Intelligence Laboratory",
+                        "section":  "S6-CS53",
+                        "faculty":  "Dr. Anuja Kumar Acharya",
+                        "faculty_code":  "101685",
+                        "faculty_mobile":  "9438520431",
+                        "day":  "Monday",
+                        "time":  "P8 | 15:00-16:00",
+                        "room":  "C25-B204",
+                        "type":  "LAB",
+                        "support_staff":  [
+                                              {
+                                                  "role":  "TA",
+                                                  "name":  "LIZA MAHAPATRA",
+                                                  "code":  "2581079",
+                                                  "mobile":  "8917244603",
+                                                  "group":  "Group A"
+                                              },
+                                              {
+                                                  "role":  "TA",
+                                                  "name":  "Mr. Ranjit Kumar Sahoo",
+                                                  "code":  "101705",
+                                                  "mobile":  "9437141261",
+                                                  "group":  "Group B"
+                                              }
+                                          ]
+                    },
+                    {
+                        "course":  "AIL",
+                        "course_name":  "Artificial Intelligence Laboratory",
+                        "section":  "S6-CS53",
+                        "faculty":  "Dr. Anuja Kumar Acharya",
+                        "faculty_code":  "101685",
+                        "faculty_mobile":  "9438520431",
+                        "day":  "Monday",
+                        "time":  "P9 | 16:00-17:00",
+                        "room":  "C25-B204",
+                        "type":  "LAB",
+                        "support_staff":  [
+                                              {
+                                                  "role":  "TA",
+                                                  "name":  "LIZA MAHAPATRA",
+                                                  "code":  "2581079",
+                                                  "mobile":  "8917244603",
+                                                  "group":  "Group A"
+                                              },
+                                              {
+                                                  "role":  "TA",
+                                                  "name":  "Mr. Ranjit Kumar Sahoo",
+                                                  "code":  "101705",
+                                                  "mobile":  "9437141261",
+                                                  "group":  "Group B"
+                                              }
+                                          ]
+                    },
+                    {
+                        "course":  "AI",
+                        "course_name":  "Artificial Intelligence",
+                        "section":  "S6-CS53",
+                        "faculty":  "Dr. Sunil Kumar Gouda",
+                        "faculty_code":  "107062",
+                        "faculty_mobile":  "8895287572",
+                        "day":  "Tuesday",
+                        "time":  "P3 | 10:00-11:00",
+                        "room":  "C25-B320",
+                        "type":  "CORE",
+                        "support_staff":  [
+
+                                          ]
+                    },
+                    {
+                        "course":  "ML",
+                        "course_name":  "Machine Learning",
+                        "section":  "S6-CS53",
+                        "faculty":  "Mr. Abinas Panda",
+                        "faculty_code":  "106690",
+                        "faculty_mobile":  "7504307880",
+                        "day":  "Tuesday",
+                        "time":  "P4 | 11:00-12:00",
+                        "room":  "C25-B320",
+                        "type":  "CORE",
+                        "support_staff":  [
+
+                                          ]
+                    },
+                    {
+                        "course":  "CC",
+                        "course_name":  "Cloud Computing",
+                        "section":  "S6-CC8",
+                        "faculty":  "Dr. Shaswati Patra",
+                        "faculty_code":  "104524",
+                        "faculty_mobile":  "7750957950",
+                        "day":  "Tuesday",
+                        "time":  "P6 | 13:00-14:00",
+                        "room":  "C25-A209",
+                        "type":  "PE",
+                        "support_staff":  [
+
+                                          ]
+                    },
+                    {
+                        "course":  "ML",
+                        "course_name":  "Machine Learning",
+                        "section":  "S6-CS53",
+                        "faculty":  "Mr. Abinas Panda",
+                        "faculty_code":  "106690",
+                        "faculty_mobile":  "7504307880",
+                        "day":  "Wednesday",
+                        "time":  "P4 | 11:00-12:00",
+                        "room":  "C25-A213",
+                        "type":  "CORE",
+                        "support_staff":  [
+
+                                          ]
+                    },
+                    {
+                        "course":  "UHV",
+                        "course_name":  "Universal Human Values",
+                        "section":  "S6-CS53",
+                        "faculty":  "Prof. Sadhana Subhadarshini Mohanty",
+                        "faculty_code":  "105649",
+                        "faculty_mobile":  "9853660380",
+                        "day":  "Wednesday",
+                        "time":  "P5 | 12:00-13:00",
+                        "room":  "C25-A213",
+                        "type":  "CORE",
+                        "support_staff":  [
+
+                                          ]
+                    },
+                    {
+                        "course":  "ADL",
+                        "course_name":  "Applications Development Laboratory",
+                        "section":  "S6-CS53",
+                        "faculty":  "Dr. Mohit Ranjan Panda",
+                        "faculty_code":  "105887",
+                        "faculty_mobile":  "9777999330",
+                        "day":  "Thursday",
+                        "time":  "P1 | 08:00-09:00",
+                        "room":  "C25-A304",
+                        "type":  "LAB",
+                        "support_staff":  [
+                                              {
+                                                  "role":  "TA",
+                                                  "name":  "Mr. Santosh Kumar Thatoi",
+                                                  "code":  "104507",
+                                                  "mobile":  "8917304591",
+                                                  "group":  "Group A"
+                                              },
+                                              {
+                                                  "role":  "TA",
+                                                  "name":  "Mr. Rajesh Kumar Nayak",
+                                                  "code":  "101767",
+                                                  "mobile":  "9438037873",
+                                                  "group":  "Group B"
+                                              }
+                                          ]
+                    },
+                    {
+                        "course":  "ADL",
+                        "course_name":  "Applications Development Laboratory",
+                        "section":  "S6-CS53",
+                        "faculty":  "Dr. Mohit Ranjan Panda",
+                        "faculty_code":  "105887",
+                        "faculty_mobile":  "9777999330",
+                        "day":  "Thursday",
+                        "time":  "P2 | 09:00-10:00",
+                        "room":  "C25-A304",
+                        "type":  "LAB",
+                        "support_staff":  [
+                                              {
+                                                  "role":  "TA",
+                                                  "name":  "Mr. Santosh Kumar Thatoi",
+                                                  "code":  "104507",
+                                                  "mobile":  "8917304591",
+                                                  "group":  "Group A"
+                                              },
+                                              {
+                                                  "role":  "TA",
+                                                  "name":  "Mr. Rajesh Kumar Nayak",
+                                                  "code":  "101767",
+                                                  "mobile":  "9438037873",
+                                                  "group":  "Group B"
+                                              }
+                                          ]
+                    },
+                    {
+                        "course":  "ADL",
+                        "course_name":  "Applications Development Laboratory",
+                        "section":  "S6-CS53",
+                        "faculty":  "Dr. Mohit Ranjan Panda",
+                        "faculty_code":  "105887",
+                        "faculty_mobile":  "9777999330",
+                        "day":  "Thursday",
+                        "time":  "P3 | 10:00-11:00",
+                        "room":  "C25-A304",
+                        "type":  "LAB",
+                        "support_staff":  [
+                                              {
+                                                  "role":  "TA",
+                                                  "name":  "Mr. Santosh Kumar Thatoi",
+                                                  "code":  "104507",
+                                                  "mobile":  "8917304591",
+                                                  "group":  "Group A"
+                                              },
+                                              {
+                                                  "role":  "TA",
+                                                  "name":  "Mr. Rajesh Kumar Nayak",
+                                                  "code":  "101767",
+                                                  "mobile":  "9438037873",
+                                                  "group":  "Group B"
+                                              }
+                                          ]
+                    },
+                    {
+                        "course":  "AI",
+                        "course_name":  "Artificial Intelligence",
+                        "section":  "S6-CS53",
+                        "faculty":  "Dr. Sunil Kumar Gouda",
+                        "faculty_code":  "107062",
+                        "faculty_mobile":  "8895287572",
+                        "day":  "Thursday",
+                        "time":  "P4 | 11:00-12:00",
+                        "room":  "C25-B306",
+                        "type":  "CORE",
+                        "support_staff":  [
+
+                                          ]
+                    },
+                    {
+                        "course":  "UHV",
+                        "course_name":  "Universal Human Values",
+                        "section":  "S6-CS53",
+                        "faculty":  "Prof. Sadhana Subhadarshini Mohanty",
+                        "faculty_code":  "105649",
+                        "faculty_mobile":  "9853660380",
+                        "day":  "Thursday",
+                        "time":  "P5 | 12:00-13:00",
+                        "room":  "C25-B306",
+                        "type":  "CORE",
+                        "support_staff":  [
+
+                                          ]
+                    },
+                    {
+                        "course":  "UHV",
+                        "course_name":  "Universal Human Values",
+                        "section":  "S6-CS53",
+                        "faculty":  "Prof. Sadhana Subhadarshini Mohanty",
+                        "faculty_code":  "105649",
+                        "faculty_mobile":  "9853660380",
+                        "day":  "Friday",
+                        "time":  "P4 | 11:00-12:00",
+                        "room":  "C25-B109",
+                        "type":  "CORE",
+                        "support_staff":  [
+
+                                          ]
+                    },
+                    {
+                        "course":  "ML",
+                        "course_name":  "Machine Learning",
+                        "section":  "S6-CS53",
+                        "faculty":  "Mr. Abinas Panda",
+                        "faculty_code":  "106690",
+                        "faculty_mobile":  "7504307880",
+                        "day":  "Friday",
+                        "time":  "P5 | 12:00-13:00",
+                        "room":  "C25-A318",
+                        "type":  "CORE",
+                        "support_staff":  [
+
+                                          ]
+                    },
+                    {
+                        "course":  "CC",
+                        "course_name":  "Cloud Computing",
+                        "section":  "S6-CC8",
+                        "faculty":  "Dr. Shaswati Patra",
+                        "faculty_code":  "104524",
+                        "faculty_mobile":  "7750957950",
+                        "day":  "Friday",
+                        "time":  "P6 | 13:00-14:00",
+                        "room":  "C25-A115",
+                        "type":  "PE",
+                        "support_staff":  [
+
+                                          ]
+                    }
+                ]
+}

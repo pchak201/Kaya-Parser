@@ -1,0 +1,627 @@
+import * as Haptics from 'expo-haptics';
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Linking,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
+import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
+import Animated, {
+  Easing,
+  Extrapolation,
+  interpolate,
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
+
+import { AppColors } from '@/context/theme-context';
+
+export type SupportStaff = {
+  role: string;
+  name: string;
+  code: string;
+  mobile: string;
+  group: string;
+};
+
+export type ClassEntry = {
+  course: string;
+  course_name: string;
+  section?: string;
+  faculty: string;
+  faculty_code?: string;
+  faculty_mobile?: string;
+  day: string;
+  time: string;
+  room: string;
+  type: string;
+  support_staff?: SupportStaff[];
+  custom_id?: string;
+  is_custom?: boolean;
+};
+
+type Props = {
+  item: ClassEntry | null;
+  visible: boolean;
+  onClose: () => void;
+  colors: AppColors;
+  formatTime12: (time: string) => { start12: string; end12: string };
+  onEdit?: (item: ClassEntry) => void;
+  onDelete?: (item: ClassEntry) => void;
+};
+
+function getPeriodNumber(time: string) {
+  const part = time.split('|')[0]?.trim() ?? '';
+  const match = part.match(/^P(\d+)$/i);
+  return match ? `Period ${match[1]}` : part || null;
+}
+
+function formatSection(section: string) {
+  return section.replace(/^S\d+-/i, '');
+}
+
+function formatCampusRoom(room: string) {
+  const parts = room.split('-');
+  if (parts.length === 2 && parts[0].startsWith('C')) {
+    return `${room} (Campus ${parts[0].slice(1)})`;
+  }
+  return room;
+}
+
+function callNumber(mobile: string) {
+  if (!mobile) return;
+  if (Platform.OS !== 'web') {
+    Haptics.selectionAsync().catch(() => {});
+  }
+  Linking.openURL(`tel:${mobile}`).catch(() => {});
+}
+
+export function ClassDetailModal({
+  item,
+  visible,
+  onClose,
+  colors,
+  formatTime12,
+  onEdit,
+  onDelete,
+}: Props) {
+  const { height: screenHeight } = useWindowDimensions();
+  const [renderedItem, setRenderedItem] = useState<ClassEntry | null>(item);
+  const [mounted, setMounted] = useState(visible);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  const progress = useSharedValue(0);
+  const dragY = useSharedValue(0);
+  const isClosing = useSharedValue(false);
+
+  const finishDismiss = useCallback(() => {
+    setMounted(false);
+    setRenderedItem(null);
+    isClosing.value = false;
+    onClose();
+  }, [onClose, isClosing]);
+
+  useEffect(() => {
+    if (visible && item) {
+      setRenderedItem(item);
+      setMounted(true);
+      isClosing.value = false;
+      dragY.value = 0;
+      progress.value = 0;
+      requestAnimationFrame(() => {
+        progress.value = withTiming(1, {
+          duration: 280,
+          easing: Easing.out(Easing.poly(4)),
+        });
+      });
+    } else if (!visible && mounted && !isClosing.value) {
+      isClosing.value = true;
+      progress.value = withTiming(
+        0,
+        { duration: 200, easing: Easing.in(Easing.cubic) },
+        (finished) => {
+          if (finished) runOnJS(finishDismiss)();
+        }
+      );
+    }
+  }, [visible, item, mounted, progress, dragY, isClosing, finishDismiss]);
+
+  const handleRequestClose = useCallback(() => {
+    if (isClosing.value) return;
+    isClosing.value = true;
+    progress.value = withTiming(
+      0,
+      { duration: 210, easing: Easing.in(Easing.cubic) },
+      (finished) => {
+        if (finished) runOnJS(finishDismiss)();
+      }
+    );
+  }, [isClosing, progress, finishDismiss]);
+
+  const dismissGesture = Gesture.Pan()
+    .activeOffsetY([8, 1000])
+    .failOffsetX([-20, 20])
+    .onUpdate((event) => {
+      if (isClosing.value) return;
+      dragY.value = Math.max(0, event.translationY);
+    })
+    .onEnd((event) => {
+      if (isClosing.value) return;
+      if (event.translationY > 90 || event.velocityY > 650) {
+        isClosing.value = true;
+        progress.value = withTiming(
+          0,
+          { duration: 200, easing: Easing.out(Easing.cubic) },
+          (finished) => {
+            if (finished) runOnJS(finishDismiss)();
+          }
+        );
+      } else {
+        dragY.value = withTiming(0, {
+          duration: 180,
+          easing: Easing.out(Easing.cubic),
+        });
+      }
+    });
+
+  const backdropStyle = useAnimatedStyle(() => {
+    const dragFade = interpolate(dragY.value, [0, 260], [1, 0.25], Extrapolation.CLAMP);
+    return {
+      opacity: progress.value * dragFade,
+    };
+  });
+
+  const sheetStyle = useAnimatedStyle(() => {
+    const baseY = interpolate(
+      progress.value,
+      [0, 1],
+      [Math.min(screenHeight * 0.65, 520), 0],
+      Extrapolation.CLAMP
+    );
+    return {
+      transform: [{ translateY: baseY + dragY.value }],
+    };
+  });
+
+  if (!mounted || !renderedItem) return null;
+
+  const typeKey = renderedItem.type.toUpperCase() as keyof AppColors['types'];
+  const typeStyle = colors.types[typeKey] ?? colors.types.DEFAULT;
+  const { start12, end12 } = formatTime12(renderedItem.time);
+  const periodLabel = getPeriodNumber(renderedItem.time);
+  const staffList = renderedItem.support_staff ?? [];
+
+  return (
+    <Modal
+      visible={mounted}
+      transparent
+      animationType="none"
+      statusBarTranslucent
+      onRequestClose={handleRequestClose}>
+      <GestureHandlerRootView style={styles.overlay}>
+        <Animated.View style={[styles.backdrop, backdropStyle]}>
+          <Pressable style={styles.backdropPress} onPress={handleRequestClose} />
+        </Animated.View>
+
+        <Animated.View
+          style={[
+            styles.sheet,
+            {
+              backgroundColor: colors.card,
+              borderColor: colors.border,
+            },
+            sheetStyle,
+          ]}>
+          {/* Draggable handle area */}
+          <GestureDetector gesture={dismissGesture}>
+            <View style={styles.handleArea}>
+              <View style={[styles.handle, { backgroundColor: colors.border }]} />
+            </View>
+          </GestureDetector>
+
+          <ScrollView
+            showsVerticalScrollIndicator={false}
+            bounces
+            overScrollMode="always"
+            contentContainerStyle={styles.content}>
+            <View style={styles.headerRow}>
+              <View style={styles.headerMeta}>
+                <Text style={[styles.courseCode, { color: typeStyle.text }]}>
+                  {renderedItem.course}
+                </Text>
+                {!!renderedItem.section && (
+                  <View style={[styles.sectionPill, { backgroundColor: colors.surfaceMuted }]}>
+                    <Text style={[styles.sectionPillText, { color: colors.secondaryText }]}>
+                      {formatSection(renderedItem.section)}
+                    </Text>
+                  </View>
+                )}
+              </View>
+
+              <View style={[styles.typeBadge, { backgroundColor: typeStyle.bg }]}>
+                <Text style={[styles.typeBadgeText, { color: typeStyle.text }]}>
+                  {renderedItem.type}
+                </Text>
+              </View>
+            </View>
+
+            <Text style={[styles.courseName, { color: colors.text }]}>
+              {renderedItem.course_name}
+            </Text>
+
+            <View
+              style={[
+                styles.infoBox,
+                { backgroundColor: colors.background, borderColor: colors.border },
+              ]}>
+              <View style={[styles.infoRow, styles.rowBorder, { borderBottomColor: colors.border }]}>
+                <Text style={[styles.infoLabel, { color: colors.secondaryText }]}>Time</Text>
+                <Text style={[styles.infoValue, { color: colors.text }]}>
+                  {start12} – {end12}
+                  {periodLabel ? `  (${periodLabel})` : ''}
+                </Text>
+              </View>
+
+              <View style={[styles.infoRow, styles.rowBorder, { borderBottomColor: colors.border }]}>
+                <Text style={[styles.infoLabel, { color: colors.secondaryText }]}>Day</Text>
+                <Text style={[styles.infoValue, { color: colors.text }]}>{renderedItem.day}</Text>
+              </View>
+
+              <View style={styles.infoRow}>
+                <Text style={[styles.infoLabel, { color: colors.secondaryText }]}>Room</Text>
+                <Text style={[styles.infoValue, { color: colors.text }]}>
+                  {formatCampusRoom(renderedItem.room)}
+                </Text>
+              </View>
+            </View>
+
+            <Text style={[styles.groupLabel, { color: colors.secondaryText }]}>FACULTY</Text>
+            <View
+              style={[
+                styles.personCard,
+                { backgroundColor: colors.background, borderColor: colors.border },
+              ]}>
+              <View style={styles.personCopy}>
+                <Text style={[styles.personName, { color: colors.text }]}>
+                  {renderedItem.faculty}
+                </Text>
+                {!!renderedItem.faculty_mobile && (
+                  <Text style={[styles.personMeta, { color: colors.secondaryText }]}>
+                    {renderedItem.faculty_mobile}
+                  </Text>
+                )}
+              </View>
+
+              {!!renderedItem.faculty_mobile && (
+                <Pressable
+                  onPress={() => callNumber(renderedItem.faculty_mobile!)}
+                  hitSlop={6}
+                  style={({ pressed }) => [
+                    styles.callButton,
+                    {
+                      backgroundColor: typeStyle.bg,
+                      opacity: pressed ? 0.72 : 1,
+                    },
+                  ]}>
+                  <Text style={[styles.callButtonText, { color: typeStyle.text }]}>Call</Text>
+                </Pressable>
+              )}
+            </View>
+
+            {staffList.length > 0 && (
+              <>
+                <Text style={[styles.groupLabel, { color: colors.secondaryText }]}>
+                  ASSISTANT FACULTY
+                </Text>
+                {staffList.map((staff, idx) => (
+                  <View
+                    key={`${staff.code}-${idx}`}
+                    style={[
+                      styles.personCard,
+                      styles.staffSpacer,
+                      { backgroundColor: colors.background, borderColor: colors.border },
+                    ]}>
+                    <View style={styles.personCopy}>
+                      <View style={styles.staffTitleRow}>
+                        <Text style={[styles.personName, { color: colors.text }]} numberOfLines={1}>
+                          {staff.name}
+                        </Text>
+                        {!!staff.group && (
+                          <View
+                            style={[styles.groupChip, { backgroundColor: colors.surfaceMuted }]}>
+                            <Text style={[styles.groupChipText, { color: colors.secondaryText }]}>
+                              {staff.group}
+                            </Text>
+                          </View>
+                        )}
+                      </View>
+                      <View style={styles.personMetaRow}>
+                        {!!staff.role && (
+                          <Text style={[styles.personMeta, { color: colors.mutedText }]}>
+                            {staff.role}
+                          </Text>
+                        )}
+                        {!!staff.mobile && (
+                          <Text style={[styles.personMeta, { color: colors.secondaryText }]}>
+                            {staff.mobile}
+                          </Text>
+                        )}
+                      </View>
+                    </View>
+
+                    {!!staff.mobile && (
+                      <Pressable
+                        onPress={() => callNumber(staff.mobile)}
+                        hitSlop={6}
+                        style={({ pressed }) => [
+                          styles.callButton,
+                          {
+                            backgroundColor: colors.surfaceMuted,
+                            opacity: pressed ? 0.72 : 1,
+                          },
+                        ]}>
+                        <Text style={[styles.callButtonText, { color: colors.text }]}>Call</Text>
+                      </Pressable>
+                    )}
+                  </View>
+                ))}
+              </>
+            )}
+
+            <View style={styles.actionRow}>
+              {(renderedItem.is_custom || renderedItem.type === 'CUSTOM') && onEdit && (
+                <Pressable onPress={() => onEdit(renderedItem)} style={[styles.actionButton, { backgroundColor: colors.accentSoft }]}>
+                  <Text style={[styles.closeButtonText, { color: colors.accentText }]}>Edit</Text>
+                </Pressable>
+              )}
+              {(renderedItem.is_custom || renderedItem.type === 'CUSTOM') && onDelete && (
+                <Pressable
+                  onPress={() => setConfirmDelete(true)}
+                  style={[styles.actionButton, { backgroundColor: '#FDECEC' }]}>
+                  <Text style={[styles.closeButtonText, { color: '#C53B3B' }]}>Delete</Text>
+                </Pressable>
+              )}
+              <Pressable onPress={handleRequestClose} style={[styles.actionButton, { backgroundColor: colors.surfaceMuted }]}>
+                <Text style={[styles.closeButtonText, { color: colors.text }]}>Done</Text>
+              </Pressable>
+            </View>
+          </ScrollView>
+        </Animated.View>
+        {confirmDelete && (
+          <View style={styles.confirmOverlay}>
+            <Pressable style={styles.confirmBackdrop} onPress={() => setConfirmDelete(false)} />
+            <View style={[styles.confirmCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              <Text style={[styles.confirmTitle, { color: colors.text }]}>Delete this class?</Text>
+              <Text style={[styles.confirmMessage, { color: colors.secondaryText }]}>This personal class will be removed from your timetable.</Text>
+              <View style={styles.confirmActions}>
+                <Pressable onPress={() => setConfirmDelete(false)} style={[styles.confirmButton, { backgroundColor: colors.surfaceMuted }]}>
+                  <Text style={[styles.closeButtonText, { color: colors.text }]}>Cancel</Text>
+                </Pressable>
+                <Pressable onPress={() => { setConfirmDelete(false); onDelete?.(renderedItem); }} style={[styles.confirmButton, { backgroundColor: '#C53B3B' }]}>
+                  <Text style={[styles.closeButtonText, { color: '#FFFFFF' }]}>Delete</Text>
+                </Pressable>
+              </View>
+            </View>
+          </View>
+        )}
+      </GestureHandlerRootView>
+    </Modal>
+  );
+}
+
+const styles = StyleSheet.create({
+  overlay: {
+    flex: 1,
+    justifyContent: 'flex-end',
+  },
+  backdrop: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: 'rgba(0, 0, 0, 0.52)',
+  },
+  backdropPress: {
+    flex: 1,
+  },
+  sheet: {
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderWidth: 1,
+    borderBottomWidth: 0,
+    maxHeight: '85%',
+    paddingBottom: Platform.OS === 'ios' ? 28 : 18,
+  },
+  handleArea: {
+    alignItems: 'center',
+    paddingTop: 12,
+    paddingBottom: 10,
+  },
+  handle: {
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+  },
+  content: {
+    paddingHorizontal: 20,
+    paddingTop: 4,
+    paddingBottom: 12,
+  },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  headerMeta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  courseCode: {
+    fontSize: 12,
+    fontWeight: '800',
+    letterSpacing: 0.7,
+  },
+  sectionPill: {
+    paddingHorizontal: 7,
+    paddingVertical: 2.5,
+    borderRadius: 6,
+  },
+  sectionPillText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  typeBadge: {
+    paddingHorizontal: 9,
+    paddingVertical: 3.5,
+    borderRadius: 7,
+  },
+  typeBadgeText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    letterSpacing: 0.6,
+  },
+  courseName: {
+    fontSize: 21,
+    fontWeight: '800',
+    lineHeight: 26,
+    letterSpacing: -0.4,
+    marginBottom: 16,
+  },
+  infoBox: {
+    borderRadius: 14,
+    borderWidth: 1,
+    overflow: 'hidden',
+    marginBottom: 18,
+  },
+  infoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    gap: 12,
+  },
+  rowBorder: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  infoLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  infoValue: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+    flexShrink: 1,
+    textAlign: 'right',
+  },
+  groupLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 1.1,
+    marginBottom: 8,
+    marginLeft: 2,
+  },
+  personCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    gap: 12,
+    marginBottom: 16,
+  },
+  staffSpacer: {
+    marginBottom: 8,
+  },
+  personCopy: {
+    flex: 1,
+    minWidth: 0,
+  },
+  staffTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  personName: {
+    fontSize: 14.5,
+    fontWeight: '700',
+    flexShrink: 1,
+  },
+  groupChip: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 5,
+  },
+  groupChipText: {
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  personMetaRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 4,
+  },
+  personMeta: {
+    fontSize: 12,
+    fontWeight: '500',
+    fontVariant: ['tabular-nums'],
+    marginTop: 3,
+  },
+  callButton: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 10,
+  },
+  callButtonText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  closeButton: {
+    height: 46,
+    borderRadius: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 10,
+  },
+  actionRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 8,
+  },
+  actionButton: {
+    alignItems: 'center',
+    borderRadius: 12,
+    flex: 1,
+    minHeight: 46,
+    justifyContent: 'center',
+  },
+  confirmOverlay: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, alignItems: 'center', justifyContent: 'center', padding: 24 },
+  confirmBackdrop: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: 'rgba(0,0,0,0.62)' },
+  confirmCard: { borderRadius: 22, borderWidth: 1, maxWidth: 340, padding: 22, shadowColor: '#000000', shadowOpacity: 0.28, shadowRadius: 20, elevation: 12, width: '100%' },
+  confirmIcon: { alignItems: 'center', borderRadius: 20, height: 40, justifyContent: 'center', marginBottom: 14, width: 40 },
+  confirmIconText: { fontSize: 25, fontWeight: '300', lineHeight: 28 },
+  confirmTitle: { fontSize: 20, fontWeight: '800' },
+  confirmMessage: { fontSize: 14, lineHeight: 20, marginTop: 7 },
+  confirmActions: { flexDirection: 'row', gap: 9, marginTop: 20 },
+  confirmButton: { alignItems: 'center', borderRadius: 12, flex: 1, minHeight: 44, justifyContent: 'center' },
+  closeButtonText: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+});
