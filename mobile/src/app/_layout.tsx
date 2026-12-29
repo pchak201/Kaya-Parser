@@ -8,8 +8,8 @@ import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-na
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { ThemeProvider, useAppTheme } from '@/context/theme-context';
-import { LoginScreen } from '@/components/login-screen';
-import { TimetableProvider, useTimetable } from '@/context/timetable-context';
+import { LoginScreen } from '@/features/auth/login-screen';
+import { TimetableProvider, useTimetable } from '@/features/timetable/timetable-context';
 
 function RootNavigator() {
   const { isDark, colors } = useAppTheme();

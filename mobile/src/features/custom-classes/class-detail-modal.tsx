@@ -389,9 +389,6 @@ export function ClassDetailModal({
                   <Text style={[styles.closeButtonText, { color: '#C53B3B' }]}>Delete</Text>
                 </Pressable>
               )}
-              <Pressable onPress={handleRequestClose} style={[styles.actionButton, { backgroundColor: colors.surfaceMuted }]}>
-                <Text style={[styles.closeButtonText, { color: colors.text }]}>Done</Text>
-              </Pressable>
             </View>
           </ScrollView>
         </Animated.View>

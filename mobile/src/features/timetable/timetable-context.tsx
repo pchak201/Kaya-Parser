@@ -3,7 +3,8 @@ import * as Notifications from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
-import bundledData from '@/data/timetable.json';
+import bundledData from '@/features/timetable/timetable.json';
+import { syncKaya } from '@/features/timetable/kaya-client';
 
 export type TimetableClass = typeof bundledData.classes[number] & {
   custom_id?: string;
@@ -37,8 +38,6 @@ const USERNAME_KEY = 'kaya.credentials.username';
 const PASSWORD_KEY = 'kaya.credentials.password';
 const REMINDERS_KEY = 'kaya.reminders.enabled';
 const CUSTOM_CLASSES_KEY = 'kaya.custom.classes';
-const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? '').replace(/\/$/, '');
-
 export type CustomClassInput = {
   day: string;
   startTime: string;
@@ -150,25 +149,7 @@ export function TimetableProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const requestSync = useCallback(async (username: string, password: string) => {
-    if (!API_URL) {
-      throw new Error('Set EXPO_PUBLIC_API_URL to the address of your Kaya API.');
-    }
-
-    const response = await fetch(`${API_URL}/sync`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(process.env.EXPO_PUBLIC_API_KEY ? { 'X-API-Key': process.env.EXPO_PUBLIC_API_KEY } : {}),
-      },
-      body: JSON.stringify({ username, password }),
-    });
-    const body = await response.json().catch(() => ({}));
-
-    if (!response.ok) {
-      throw new Error(body.detail ?? 'Could not sync with Kaya.');
-    }
-
-    return body as TimetableData;
+    return await syncKaya(username, password) as TimetableData;
   }, []);
 
   const syncWithCredentials = useCallback(async (username: string, password: string) => {

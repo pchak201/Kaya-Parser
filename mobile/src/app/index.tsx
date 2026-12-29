@@ -3,7 +3,6 @@ import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Platform,
   Pressable,
-  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -19,18 +18,16 @@ import Animated, {
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
-  withRepeat,
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { ClassDetailModal, ClassEntry } from '@/components/class-detail-modal';
-import { AddClassModal } from '@/components/add-class-modal';
-import { SettingsView, StudentProfile } from '@/components/settings-view';
+import { ClassDetailModal, ClassEntry } from '@/features/custom-classes/class-detail-modal';
+import { AddClassModal } from '@/features/custom-classes/add-class-modal';
+import { SettingsView, StudentProfile } from '@/features/settings/settings-view';
 import { AppColors, useAppTheme } from '@/context/theme-context';
-import { useTimetable } from '@/context/timetable-context';
-import { TimetableClass } from '@/context/timetable-context';
+import { useTimetable, TimetableClass } from '@/features/timetable/timetable-context';
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
 const SHORT_DAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'] as const;
@@ -127,10 +124,33 @@ function formatDaySummary(entries: ClassEntry[]) {
     const { startMinutes, endMinutes } = parseTimeRange(item.time);
     return sum + Math.max(0, endMinutes - startMinutes);
   }, 0);
+  let labCount = 0;
+  let classCount = 0;
+  let lastLabEnd = -1;
+
+  [...entries]
+    .sort((a, b) => parseTimeRange(a.time).startMinutes - parseTimeRange(b.time).startMinutes)
+    .forEach((item) => {
+      const { startMinutes, endMinutes } = parseTimeRange(item.time);
+      if (item.type.toUpperCase() === 'LAB') {
+        // Consecutive timetable rows belonging to one lab count as one lab.
+        if (startMinutes > lastLabEnd) labCount += 1;
+        lastLabEnd = Math.max(lastLabEnd, endMinutes);
+      } else {
+        classCount += 1;
+      }
+    });
+
   const hours = totalMinutes / 60;
-  const hrsLabel = Number.isInteger(hours) ? `${hours}h` : `${hours.toFixed(1)}h`;
-  const countLabel = `${entries.length} ${entries.length === 1 ? 'class' : 'classes'}`;
-  return `${countLabel} · ${hrsLabel}`;
+  const durationLabel = Number.isInteger(hours)
+    ? `${hours} ${hours === 1 ? 'hour' : 'hours'}`
+    : `${hours.toFixed(1)} hours`;
+  const labLabel = `${labCount} ${labCount === 1 ? 'lab' : 'labs'}`;
+  const classLabel = `${classCount} ${classCount === 1 ? 'class' : 'classes'}`;
+  let countLabel = classLabel;
+  if (labCount > 0 && classCount > 0) countLabel = `${labLabel} and ${classLabel}`;
+  else if (labCount > 0) countLabel = labLabel;
+  return `${countLabel} · ${durationLabel}`;
 }
 
 function triggerHaptic() {
@@ -275,21 +295,12 @@ type ClassCardProps = {
   onPress: (entry: ClassEntry) => void;
   isCurrent: boolean;
   isNext: boolean;
-  progress: number;
 };
 
-const ClassCard = memo(function ClassCard({ item, colors, isDark, onPress, isCurrent, isNext, progress }: ClassCardProps) {
+const ClassCard = memo(function ClassCard({ item, colors, isDark, onPress, isCurrent, isNext }: ClassCardProps) {
   const pressProgress = useSharedValue(0);
-  const pulse = useSharedValue(0);
   const typeStyle = getTypeStyle(item.type, colors);
   const { start12, end12 } = parseTimeRange(item.time);
-
-  useEffect(() => {
-    if (isCurrent) pulse.value = withRepeat(withTiming(1, { duration: 900 }), -1, true);
-    return () => { pulse.value = 0; };
-  }, [isCurrent, pulse]);
-
-  const pulseStyle = useAnimatedStyle(() => ({ opacity: isCurrent ? 0.35 + pulse.value * 0.65 : 1 }));
 
   const animatedCardStyle = useAnimatedStyle(() => {
     const scale = interpolate(pressProgress.value, [0, 1], [1, 0.976], Extrapolation.CLAMP);
@@ -301,7 +312,7 @@ const ClassCard = memo(function ClassCard({ item, colors, isDark, onPress, isCur
     const borderColor = interpolateColor(
       pressProgress.value,
       [0, 1],
-      [colors.border, typeStyle.bar]
+      [isCurrent ? colors.selectedPill : colors.border, typeStyle.bar]
     );
 
     return {
@@ -348,12 +359,10 @@ const ClassCard = memo(function ClassCard({ item, colors, isDark, onPress, isCur
             },
             animatedCardStyle,
           ]}>
-            {(isCurrent || isNext) && (
-              <View style={[styles.liveLabel, { backgroundColor: isCurrent ? typeStyle.bar : colors.accentSoft }]}>
-                <Animated.View style={[styles.liveDot, { backgroundColor: isCurrent ? '#FFFFFF' : colors.accentText }, pulseStyle]} />
-                <Text style={[styles.liveLabelText, { color: isCurrent ? '#FFFFFF' : colors.accentText }]}>
-                  {isCurrent ? `IN PROGRESS · ${Math.round(progress * 100)}%` : 'UP NEXT'}
-                </Text>
+            {isNext && (
+              <View style={[styles.liveLabel, { backgroundColor: colors.accentSoft }]}>
+                <View style={[styles.liveDot, { backgroundColor: colors.accentText }]} />
+                <Text style={[styles.liveLabelText, { color: colors.accentText }]}>UP NEXT</Text>
               </View>
             )}
             <View style={styles.cardMainRow}>
@@ -395,8 +404,6 @@ type DayPageProps = {
   colors: AppColors;
   isDark: boolean;
   onPressClass: (entry: ClassEntry) => void;
-  refreshing: boolean;
-  onRefresh: () => Promise<void>;
 };
 
 const DayPage = memo(function DayPage({
@@ -408,8 +415,6 @@ const DayPage = memo(function DayPage({
   isDark,
   onPressClass,
   isToday,
-  refreshing,
-  onRefresh,
 }: DayPageProps) {
   const summary = useMemo(() => formatDaySummary(dayClasses), [dayClasses]);
   const live = useMemo(() => getLiveIndexes(dayClasses, isToday), [dayClasses, isToday]);
@@ -431,36 +436,33 @@ const DayPage = memo(function DayPage({
 
   return (
     <Animated.View style={[{ width: screenWidth, flex: 1 }, depthStyle]}>
+      <View style={[styles.stickySummary, { backgroundColor: colors.background }]}>
+        <View style={styles.summaryRow}>
+          <Text style={[styles.summaryText, { color: colors.secondaryText }]}>{summary}</Text>
+          {dayClasses.length > 0 && (
+            <Text style={[styles.summaryRange, { color: colors.mutedText }]}>
+              {parseTimeRange(dayClasses[0].time).start12} –{' '}
+              {parseTimeRange(dayClasses[dayClasses.length - 1].time).end12}
+            </Text>
+          )}
+        </View>
+
+        {isToday && live.nextIndex >= 0 && (
+          <View style={[styles.nextBanner, { backgroundColor: colors.accentSoft }]}>
+            <Text style={[styles.nextBannerTitle, { color: colors.accentText }]}>Up next</Text>
+            <Text style={[styles.nextBannerText, { color: colors.text }]} numberOfLines={1}>
+              {dayClasses[live.nextIndex].course} · starts at {parseTimeRange(dayClasses[live.nextIndex].time).start12} · {dayClasses[live.nextIndex].room}
+            </Text>
+          </View>
+        )}
+      </View>
       <ScrollView
         contentContainerStyle={styles.pageContent}
-        stickyHeaderIndices={[0]}
         showsVerticalScrollIndicator={false}
         bounces
         alwaysBounceVertical
         overScrollMode="always"
-        decelerationRate="normal"
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.selectedPill} /> }>
-        <View style={[styles.stickySummary, { backgroundColor: colors.background }]}>
-          <View style={styles.summaryRow}>
-            <Text style={[styles.summaryText, { color: colors.secondaryText }]}>{summary}</Text>
-            {dayClasses.length > 0 && (
-              <Text style={[styles.summaryRange, { color: colors.mutedText }]}>
-                {parseTimeRange(dayClasses[0].time).start12} –{' '}
-                {parseTimeRange(dayClasses[dayClasses.length - 1].time).end12}
-              </Text>
-            )}
-          </View>
-
-          {isToday && live.nextIndex >= 0 && (
-            <View style={[styles.nextBanner, { backgroundColor: colors.accentSoft }]}>
-              <Text style={[styles.nextBannerTitle, { color: colors.accentText }]}>Up next</Text>
-              <Text style={[styles.nextBannerText, { color: colors.text }]} numberOfLines={1}>
-                {dayClasses[live.nextIndex].course} · starts at {parseTimeRange(dayClasses[live.nextIndex].time).start12} · {dayClasses[live.nextIndex].room}
-              </Text>
-            </View>
-          )}
-        </View>
-
+        decelerationRate="fast">
         {dayClasses.length === 0 ? (
           <View
             style={[
@@ -485,7 +487,6 @@ const DayPage = memo(function DayPage({
               onPress={onPressClass}
               isCurrent={index === live.currentIndex}
               isNext={index === live.nextIndex}
-              progress={live.progress}
             />
           ))
         )}
@@ -801,8 +802,6 @@ export default function HomeScreen() {
                     colors={colors}
                     isDark={isDark}
                     onPressClass={handlePressClass}
-                    refreshing={syncing}
-                    onRefresh={refresh}
                   />
                 ))}
               </Animated.View>
@@ -889,7 +888,7 @@ export default function HomeScreen() {
         onPress={() => setAddClassVisible(true)}
         accessibilityRole="button"
         accessibilityLabel="Add personal class"
-        style={[styles.addClassButton, { backgroundColor: colors.selectedPill, bottom: insets.bottom + 25 }]}> 
+        style={[styles.addClassButton, { backgroundColor: colors.selectedPill, bottom: insets.bottom + 27 }]}> 
         <Text style={styles.addClassText}>+</Text>
       </Pressable>
 
@@ -1029,7 +1028,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     marginBottom: 14,
-    paddingHorizontal: 2,
+    paddingHorizontal: 14,
   },
   summaryText: {
     fontSize: 12,

@@ -5,7 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import Animated, { Easing, runOnJS, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
 import { AppColors, useAppTheme } from '@/context/theme-context';
-import { CustomClassInput, TimetableClass, useTimetable } from '@/context/timetable-context';
+import { CustomClassInput, TimetableClass, useTimetable } from '@/features/timetable/timetable-context';
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 type Meridiem = 'AM' | 'PM';

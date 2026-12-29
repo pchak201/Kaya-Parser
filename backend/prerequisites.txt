@@ -1,9 +1,0 @@
-beautifulsoup4 library
-requests library
-
-py -m pip install requests beautifulsoup4
-pip install python-dotenv
-pip install fastapi uvicorn
-
-Run the API with:
-uvicorn api:app --reload --host 0.0.0.0 --port 8000

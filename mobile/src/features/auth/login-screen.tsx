@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { useAppTheme } from '@/context/theme-context';
-import { useTimetable } from '@/context/timetable-context';
+import { useTimetable } from '@/features/timetable/timetable-context';
 
 export function LoginScreen() {
   const { colors } = useAppTheme();

@@ -11,7 +11,7 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { AppColors, ThemeMode, useAppTheme } from '@/context/theme-context';
-import { useTimetable } from '@/context/timetable-context';
+import { useTimetable } from '@/features/timetable/timetable-context';
 
 export type StudentProfile = {
   student_name?: string;
@@ -36,6 +36,15 @@ const DROPDOWN_ROW_HEIGHT = 54;
 const DROPDOWN_PADDING_V = 6;
 const DROPDOWN_TOTAL_HEIGHT = DROPDOWN_ROW_HEIGHT * MODES.length + DROPDOWN_PADDING_V * 2;
 const EXPAND_SPRING = { damping: 22, stiffness: 250, mass: 0.78 };
+
+function formatSemester(value?: string) {
+  const number = Number(value);
+  if (!value || !Number.isInteger(number)) return value;
+  const suffix = number % 100 >= 11 && number % 100 <= 13
+    ? 'th'
+    : ({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[number % 10] ?? 'th';
+  return `${number}${suffix}`;
+}
 
 /** Mini UI preview swatch showing light / dark / split surface + accent dot */
 function ThemePreviewSwatch({ mode, borderColor }: { mode: ThemeMode; borderColor: string }) {
@@ -274,7 +283,7 @@ export function SettingsView({ profile }: { profile: StudentProfile }) {
     { label: 'Section', value: profile.section },
     { label: 'Year', value: profile.year },
     { label: 'Term', value: profile.term },
-    { label: 'Semester', value: profile.semester },
+    { label: 'Semester', value: formatSemester(profile.semester) },
     { label: 'Last synced', value: profile.last_updated },
   ].filter((row) => !!row.value);
 
