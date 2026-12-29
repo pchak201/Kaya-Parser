@@ -1,5 +1,17 @@
 const KAYA_LOGIN_URL = 'https://kaya.cse.kiit.ac.in/login/';
 
+export type KayaSyncErrorCode = 'NETWORK' | 'AUTH' | 'FORMAT';
+
+export class KayaSyncError extends Error {
+  code: KayaSyncErrorCode;
+
+  constructor(code: KayaSyncErrorCode, message: string) {
+    super(message);
+    this.name = 'KayaSyncError';
+    this.code = code;
+  }
+}
+
 type SupportStaff = {
   role: string;
   name: string;
@@ -187,33 +199,60 @@ function formEncode(values: Record<string, string>) {
 }
 
 export async function syncKaya(username: string, password: string): Promise<KayaTimetableData> {
-  const loginResponse = await fetch(KAYA_LOGIN_URL, {
-    method: 'GET',
-    credentials: 'include',
-    headers: { Accept: 'text/html' },
-  });
-  if (!loginResponse.ok) throw new Error('Could not connect to Kaya.');
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15_000);
 
-  const loginHtml = await loginResponse.text();
-  const csrfMatch = loginHtml.match(/name=["']csrfmiddlewaretoken["'][^>]*value=["']([^"']+)["']/i)
-    ?? loginHtml.match(/value=["']([^"']+)["'][^>]*name=["']csrfmiddlewaretoken["']/i);
-  if (!csrfMatch) throw new Error('Kaya login form changed: CSRF token not found.');
+  try {
+    let loginResponse: Response;
+    try {
+      loginResponse = await fetch(KAYA_LOGIN_URL, {
+        method: 'GET',
+        credentials: 'include',
+        headers: { Accept: 'text/html' },
+        signal: controller.signal,
+      });
+    } catch {
+      throw new KayaSyncError('NETWORK', 'Kaya could not be reached. Check your internet connection and try again.');
+    }
+    if (!loginResponse.ok) throw new KayaSyncError('NETWORK', 'Kaya is unavailable right now. Try again later.');
 
-  const response = await fetch(KAYA_LOGIN_URL, {
-    method: 'POST',
-    credentials: 'include',
-    headers: {
-      Accept: 'text/html',
-      'Content-Type': 'application/x-www-form-urlencoded',
-      Referer: KAYA_LOGIN_URL,
-    },
-    body: formEncode({ csrfmiddlewaretoken: decodeHtml(csrfMatch[1]), username, password }),
-  });
-  if (!response.ok) throw new Error('Kaya rejected the login request.');
+    const loginHtml = await loginResponse.text();
+    const csrfMatch = loginHtml.match(/name=["']csrfmiddlewaretoken["'][^>]*value=["']([^"']+)["']/i)
+      ?? loginHtml.match(/value=["']([^"']+)["'][^>]*name=["']csrfmiddlewaretoken["']/i);
+    if (!csrfMatch) throw new KayaSyncError('FORMAT', 'Kaya’s login page has changed. The timetable could not be read.');
 
-  const dashboardHtml = await response.text();
-  if (/invalid|incorrect|login failed/i.test(stripTags(dashboardHtml)) && !/data-dashboard-tt-chip/i.test(dashboardHtml)) {
-    throw new Error('Login failed. Check your Kaya username and password.');
+    let response: Response;
+    try {
+      response = await fetch(KAYA_LOGIN_URL, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          Accept: 'text/html',
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Referer: KAYA_LOGIN_URL,
+        },
+        body: formEncode({ csrfmiddlewaretoken: decodeHtml(csrfMatch[1]), username, password }),
+        signal: controller.signal,
+      });
+    } catch {
+      throw new KayaSyncError('NETWORK', 'Kaya could not be reached. Check your internet connection and try again.');
+    }
+    if (!response.ok) throw new KayaSyncError('NETWORK', 'Kaya is unavailable right now. Try again later.');
+
+    const dashboardHtml = await response.text();
+    if (/name=["']password["']|id=["']password["']|login form/i.test(dashboardHtml) && !/data-dashboard-tt-chip/i.test(dashboardHtml)) {
+      throw new KayaSyncError('AUTH', 'Your Kaya session needs attention. Please sign in again.');
+    }
+    if (/invalid|incorrect|login failed/i.test(stripTags(dashboardHtml)) && !/data-dashboard-tt-chip/i.test(dashboardHtml)) {
+      throw new KayaSyncError('AUTH', 'Login failed. Check your Kaya username and password.');
+    }
+    try {
+      return parseDashboard(dashboardHtml);
+    } catch (error) {
+      if (error instanceof KayaSyncError) throw error;
+      throw new KayaSyncError('FORMAT', 'Kaya’s timetable format changed. The timetable could not be read.');
+    }
+  } finally {
+    clearTimeout(timeout);
   }
-  return parseDashboard(dashboardHtml);
 }

@@ -1,8 +1,8 @@
 import * as Haptics from 'expo-haptics';
-import { useCallback, useEffect, useState } from 'react';
+import { BlurView } from 'expo-blur';
+import { useCallback, useEffect, useState, type ComponentRef, type RefObject } from 'react';
 import {
   Linking,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -53,16 +53,12 @@ type Props = {
   visible: boolean;
   onClose: () => void;
   colors: AppColors;
+  isDark?: boolean;
   formatTime12: (time: string) => { start12: string; end12: string };
+  blurTarget?: RefObject<ComponentRef<typeof View> | null>;
   onEdit?: (item: ClassEntry) => void;
   onDelete?: (item: ClassEntry) => void;
 };
-
-function getPeriodNumber(time: string) {
-  const part = time.split('|')[0]?.trim() ?? '';
-  const match = part.match(/^P(\d+)$/i);
-  return match ? `Period ${match[1]}` : part || null;
-}
 
 function formatSection(section: string) {
   return section.replace(/^S\d+-/i, '');
@@ -89,7 +85,9 @@ export function ClassDetailModal({
   visible,
   onClose,
   colors,
+  isDark = true,
   formatTime12,
+  blurTarget,
   onEdit,
   onDelete,
 }: Props) {
@@ -196,21 +194,18 @@ export function ClassDetailModal({
   const typeKey = renderedItem.type.toUpperCase() as keyof AppColors['types'];
   const typeStyle = colors.types[typeKey] ?? colors.types.DEFAULT;
   const { start12, end12 } = formatTime12(renderedItem.time);
-  const periodLabel = getPeriodNumber(renderedItem.time);
   const staffList = renderedItem.support_staff ?? [];
 
   return (
-    <Modal
-      visible={mounted}
-      transparent
-      animationType="none"
-      statusBarTranslucent
-      onRequestClose={handleRequestClose}>
-      <GestureHandlerRootView style={styles.overlay}>
+    <GestureHandlerRootView style={styles.overlay}>
+        <Animated.View style={[StyleSheet.absoluteFill, backdropStyle]}>
+          <BlurView intensity={15} blurMethod="dimezisBlurViewSdk31Plus" blurTarget={blurTarget} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+        </Animated.View>
         <Animated.View style={[styles.backdrop, backdropStyle]}>
           <Pressable style={styles.backdropPress} onPress={handleRequestClose} />
         </Animated.View>
 
+        <GestureDetector gesture={dismissGesture}>
         <Animated.View
           style={[
             styles.sheet,
@@ -221,11 +216,9 @@ export function ClassDetailModal({
             sheetStyle,
           ]}>
           {/* Draggable handle area */}
-          <GestureDetector gesture={dismissGesture}>
-            <View style={styles.handleArea}>
-              <View style={[styles.handle, { backgroundColor: colors.border }]} />
-            </View>
-          </GestureDetector>
+          <View style={styles.handleArea}>
+            <View style={[styles.handle, { backgroundColor: colors.border }]} />
+          </View>
 
           <ScrollView
             showsVerticalScrollIndicator={false}
@@ -248,7 +241,7 @@ export function ClassDetailModal({
 
               <View style={[styles.typeBadge, { backgroundColor: typeStyle.bg }]}>
                 <Text style={[styles.typeBadgeText, { color: typeStyle.text }]}>
-                  {renderedItem.type}
+	                  {renderedItem.is_custom ? 'PERSONAL' : renderedItem.type}
                 </Text>
               </View>
             </View>
@@ -266,7 +259,6 @@ export function ClassDetailModal({
                 <Text style={[styles.infoLabel, { color: colors.secondaryText }]}>Time</Text>
                 <Text style={[styles.infoValue, { color: colors.text }]}>
                   {start12} – {end12}
-                  {periodLabel ? `  (${periodLabel})` : ''}
                 </Text>
               </View>
 
@@ -392,6 +384,7 @@ export function ClassDetailModal({
             </View>
           </ScrollView>
         </Animated.View>
+        </GestureDetector>
         {confirmDelete && (
           <View style={styles.confirmOverlay}>
             <Pressable style={styles.confirmBackdrop} onPress={() => setConfirmDelete(false)} />
@@ -409,15 +402,19 @@ export function ClassDetailModal({
             </View>
           </View>
         )}
-      </GestureHandlerRootView>
-    </Modal>
+    </GestureHandlerRootView>
   );
 }
 
 const styles = StyleSheet.create({
   overlay: {
-    flex: 1,
+    bottom: 0,
+    left: 0,
+    position: 'absolute',
+    right: 0,
+    top: 0,
     justifyContent: 'flex-end',
+    zIndex: 30,
   },
   backdrop: {
     position: 'absolute',

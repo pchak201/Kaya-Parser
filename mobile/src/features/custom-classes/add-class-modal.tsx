@@ -99,6 +99,9 @@ export function AddClassModal({ visible, onClose, editingClass = null }: Props) 
       { scale: 0.985 + progress.value * 0.015 },
     ],
   }));
+  const backdropStyle = useAnimatedStyle(() => ({
+    opacity: progress.value * 0.72,
+  }));
   const fail = (field: ErrorField, message: string) => {
     setErrorField(field); setError(message);
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
@@ -135,10 +138,12 @@ export function AddClassModal({ visible, onClose, editingClass = null }: Props) 
 
   return (
     <Modal visible={mounted} transparent animationType="none" statusBarTranslucent onRequestClose={onClose}>
-      <Animated.View style={[styles.modalRoot, { backgroundColor: colors.background }, panelStyle]}>
-        <SafeAreaView style={styles.overlay}>
+      <View style={styles.modalRoot}>
+        <Animated.View pointerEvents="none" style={[styles.modalBackdrop, { backgroundColor: colors.background }, backdropStyle]} />
+        <Animated.View style={[styles.modalContent, { backgroundColor: colors.background }, panelStyle]}>
+          <SafeAreaView style={styles.overlay}>
           <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-            <View style={styles.header}><View><Text style={[styles.kicker, { color: colors.secondaryText }]}>PERSONAL ENTRY</Text><Text style={[styles.title, { color: colors.text }]}>{editingClass ? 'Edit class' : 'Add a class'}</Text></View><Pressable onPress={onClose} style={[styles.close, { backgroundColor: colors.surfaceMuted }]}><Text style={[styles.closeText, { color: colors.text }]}>×</Text></Pressable></View>
+            <View style={styles.header}><View><Text style={[styles.kicker, { color: colors.secondaryText }]}>PERSONAL ENTRY</Text><Text style={[styles.title, { color: colors.text }]}>{editingClass ? 'Edit class' : 'Add a class'}</Text><Text style={[styles.subtitle, { color: colors.mutedText }]}>Add classes not in Kaya Portal</Text></View><Pressable onPress={onClose} style={[styles.close, { backgroundColor: colors.surfaceMuted }]}><Text style={[styles.closeText, { color: colors.text }]}>×</Text></Pressable></View>
             <Text style={[styles.label, { color: colors.secondaryText }]}>DAY</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.days}>{DAYS.map((item) => <Pressable key={item} onPress={() => setDay(item)} style={[styles.day, { backgroundColor: day === item ? colors.selectedPill : colors.surfaceMuted }]}><Text style={[styles.dayText, { color: day === item ? '#fff' : colors.secondaryText }]}>{item.slice(0, 3)}</Text></Pressable>)}</ScrollView>
             <Field label="Course name *" value={courseName} onChangeText={setCourseName} placeholder="e.g. Operating Systems" colors={colors} error={errorField === 'courseName'} />
@@ -153,8 +158,9 @@ export function AddClassModal({ visible, onClose, editingClass = null }: Props) 
             {!!error && <Text style={styles.error}>{error}</Text>}
             <Pressable onPress={save} style={[styles.save, { backgroundColor: colors.selectedPill }]}><Text style={styles.saveText}>{editingClass ? 'Save changes' : 'Add class'}</Text></Pressable>
           </ScrollView>
-        </SafeAreaView>
-      </Animated.View>
+          </SafeAreaView>
+        </Animated.View>
+      </View>
     </Modal>
   );
 }
@@ -168,5 +174,5 @@ function Field({ label, value, onChangeText, placeholder, colors, half = false, 
 }
 
 const styles = StyleSheet.create({
-  modalRoot: { flex: 1 }, overlay: { flex: 1 }, container: { padding: 20, paddingBottom: 40 }, header: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between', marginBottom: 24 }, kicker: { fontSize: 11, fontWeight: '800', letterSpacing: 1.4 }, title: { fontSize: 28, fontWeight: '800', marginTop: 4 }, close: { alignItems: 'center', borderRadius: 18, height: 36, justifyContent: 'center', width: 36 }, closeText: { fontSize: 26, lineHeight: 28 }, label: { fontSize: 11, fontWeight: '800', letterSpacing: 0.8, marginBottom: 7, marginTop: 13 }, days: { gap: 7 }, day: { borderRadius: 12, paddingHorizontal: 13, paddingVertical: 10 }, dayText: { fontSize: 12, fontWeight: '800' }, row: { flexDirection: 'row', gap: 12 }, timeField: { flex: 1 }, field: { flex: 1 }, half: { flex: 1 }, timeRow: { alignItems: 'center', flexDirection: 'row', gap: 6 }, input: { borderRadius: 11, borderWidth: 1, fontSize: 15, paddingHorizontal: 12, paddingVertical: 11 }, timeInput: { flex: 1, minWidth: 0 }, inputError: { shadowColor: '#d14343', shadowOpacity: 0.35, shadowRadius: 8, elevation: 4 }, meridiem: { borderRadius: 10, padding: 2 }, meridiemOption: { borderRadius: 8, paddingHorizontal: 7, paddingVertical: 5 }, meridiemText: { fontSize: 10, fontWeight: '800' }, error: { color: '#d14343', fontSize: 13, marginTop: 16 }, save: { alignItems: 'center', borderRadius: 12, marginTop: 20, minHeight: 50, justifyContent: 'center' }, saveText: { color: '#fff', fontSize: 15, fontWeight: '800' },
+  modalRoot: { flex: 1 }, modalBackdrop: StyleSheet.absoluteFill, modalContent: { flex: 1 }, overlay: { flex: 1 }, container: { padding: 20, paddingBottom: 40 }, header: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between', marginBottom: 24 }, kicker: { fontSize: 11, fontWeight: '800', letterSpacing: 1.4 }, title: { fontSize: 28, fontWeight: '800', marginTop: 4 }, subtitle: { fontSize: 13, marginTop: 5 }, close: { alignItems: 'center', borderRadius: 18, height: 36, justifyContent: 'center', width: 36 }, closeText: { fontSize: 26, lineHeight: 28 }, label: { fontSize: 11, fontWeight: '800', letterSpacing: 0.8, marginBottom: 7, marginTop: 13 }, days: { gap: 7 }, day: { borderRadius: 12, paddingHorizontal: 13, paddingVertical: 10 }, dayText: { fontSize: 12, fontWeight: '800' }, row: { flexDirection: 'row', gap: 12 }, timeField: { flex: 1 }, field: { flex: 1 }, half: { flex: 1 }, timeRow: { alignItems: 'center', flexDirection: 'row', gap: 6 }, input: { borderRadius: 11, borderWidth: 1, fontSize: 15, paddingHorizontal: 12, paddingVertical: 11 }, timeInput: { flex: 1, minWidth: 0 }, inputError: { shadowColor: '#d14343', shadowOpacity: 0.35, shadowRadius: 8, elevation: 4 }, meridiem: { borderRadius: 10, padding: 2 }, meridiemOption: { borderRadius: 8, paddingHorizontal: 7, paddingVertical: 5 }, meridiemText: { fontSize: 10, fontWeight: '800' }, error: { color: '#d14343', fontSize: 13, marginTop: 16 }, save: { alignItems: 'center', borderRadius: 12, marginTop: 20, minHeight: 50, justifyContent: 'center' }, saveText: { color: '#fff', fontSize: 15, fontWeight: '800' },
 });

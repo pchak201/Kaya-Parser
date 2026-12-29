@@ -1,11 +1,13 @@
 import * as Haptics from 'expo-haptics';
-import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { BlurTargetView } from 'expo-blur';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  ActivityIndicator,
   useWindowDimensions,
   View,
 } from 'react-native';
@@ -67,6 +69,49 @@ function parseTimeRange(time: string) {
     startMinutes,
     endMinutes,
   };
+}
+
+function clockFromMinutes(value: number) {
+  const hour = Math.floor(value / 60).toString().padStart(2, '0');
+  const minute = (value % 60).toString().padStart(2, '0');
+  return `${hour}:${minute}`;
+}
+
+function fullLabEntry(entry: ClassEntry, allClasses: ClassEntry[]) {
+  if (entry.type.toUpperCase() !== 'LAB') return entry;
+
+  const matching = allClasses
+    .filter((item) =>
+      item.type.toUpperCase() === 'LAB' &&
+      item.day === entry.day &&
+      item.course_name === entry.course_name &&
+      item.course === entry.course &&
+      item.room === entry.room &&
+      item.faculty === entry.faculty
+    )
+    .sort((a, b) => parseTimeRange(a.time).startMinutes - parseTimeRange(b.time).startMinutes);
+
+  const selectedIndex = matching.findIndex((item) => item.time === entry.time);
+  if (selectedIndex < 0) return entry;
+
+  let first = selectedIndex;
+  let last = selectedIndex;
+  while (first > 0) {
+    const previous = parseTimeRange(matching[first - 1].time);
+    const current = parseTimeRange(matching[first].time);
+    if (previous.endMinutes !== current.startMinutes) break;
+    first -= 1;
+  }
+  while (last < matching.length - 1) {
+    const current = parseTimeRange(matching[last].time);
+    const next = parseTimeRange(matching[last + 1].time);
+    if (current.endMinutes !== next.startMinutes) break;
+    last += 1;
+  }
+
+  const start = parseTimeRange(matching[first].time).startMinutes;
+  const end = parseTimeRange(matching[last].time).endMinutes;
+  return { ...entry, time: `LAB | ${clockFromMinutes(start)}-${clockFromMinutes(end)}` };
 }
 
 function getLiveIndexes(classes: ClassEntry[], isToday: boolean) {
@@ -385,7 +430,7 @@ const ClassCard = memo(function ClassCard({ item, colors, isDark, onPress, isCur
               {item.faculty}
             </Text>
             <View style={[styles.typeBadge, { backgroundColor: typeStyle.bg }]}>
-              <Text style={[styles.typeBadgeText, { color: typeStyle.text }]}>{item.type}</Text>
+	              <Text style={[styles.typeBadgeText, { color: typeStyle.text }]}>{item.is_custom ? 'PERSONAL' : item.type}</Text>
             </View>
           </View>
         </Animated.View>
@@ -401,9 +446,11 @@ type DayPageProps = {
   translateX: ReturnType<typeof useSharedValue<number>>;
   dayClasses: ClassEntry[];
   isToday: boolean;
+  hasCredentials: boolean;
   colors: AppColors;
   isDark: boolean;
   onPressClass: (entry: ClassEntry) => void;
+  onLogin: () => void;
 };
 
 const DayPage = memo(function DayPage({
@@ -415,8 +462,10 @@ const DayPage = memo(function DayPage({
   isDark,
   onPressClass,
   isToday,
+  hasCredentials,
+  onLogin,
 }: DayPageProps) {
-  const summary = useMemo(() => formatDaySummary(dayClasses), [dayClasses]);
+  const summary = useMemo(() => hasCredentials ? formatDaySummary(dayClasses) : 'Timetable locked', [dayClasses, hasCredentials]);
   const live = useMemo(() => getLiveIndexes(dayClasses, isToday), [dayClasses, isToday]);
 
   const depthStyle = useAnimatedStyle(() => {
@@ -464,6 +513,25 @@ const DayPage = memo(function DayPage({
         overScrollMode="always"
         decelerationRate="fast">
         {dayClasses.length === 0 ? (
+          !hasCredentials ? (
+          <Pressable
+            onPress={onLogin}
+            accessibilityRole="button"
+            accessibilityLabel="Log in to view timetable"
+            style={[
+              styles.emptyState,
+              { backgroundColor: colors.card, borderColor: colors.border },
+            ]}>
+            <View style={[styles.lockBadge, { backgroundColor: colors.surfaceMuted }]}>
+              <View style={[styles.lockShackle, { borderColor: colors.mutedText }]} />
+              <View style={[styles.lockBody, { backgroundColor: colors.mutedText }]} />
+            </View>
+            <Text style={[styles.emptyTitle, { color: colors.text }]}>Login to view timetable</Text>
+            <Text style={[styles.emptyText, { color: colors.emptyText }]}>
+              Your schedule will appear here after you sign in.
+            </Text>
+          </Pressable>
+          ) : (
           <View
             style={[
               styles.emptyState,
@@ -473,10 +541,9 @@ const DayPage = memo(function DayPage({
               <View style={[styles.emptyDash, { backgroundColor: colors.mutedText }]} />
             </View>
             <Text style={[styles.emptyTitle, { color: colors.text }]}>Nothing scheduled</Text>
-            <Text style={[styles.emptyText, { color: colors.emptyText }]}>
-              Enjoy the open day and recharge.
-            </Text>
+            <Text style={[styles.emptyText, { color: colors.emptyText }]}>Enjoy the open day and recharge.</Text>
           </View>
+          )
         ) : (
           dayClasses.map((item) => (
             <ClassCard
@@ -497,7 +564,7 @@ const DayPage = memo(function DayPage({
 
 export default function HomeScreen() {
   const { colors, isDark } = useAppTheme();
-  const { data, classes, syncing, refresh, deleteCustomClass } = useTimetable();
+  const { data, classes, hasCredentials, showLogin, deleteCustomClass, refresh, syncing, syncStatus, syncNotice, error } = useTimetable();
   const { width: screenWidth } = useWindowDimensions();
   const insets = useSafeAreaInsets();
 
@@ -506,6 +573,7 @@ export default function HomeScreen() {
   const [addClassVisible, setAddClassVisible] = useState(false);
   const [editingClass, setEditingClass] = useState<TimetableClass | null>(null);
   const [activeTab, setActiveTab] = useState<ActiveTab>('home');
+  const detailBlurTarget = useRef<ComponentRef<typeof View>>(null);
 
   // Single GPU-only transform value for the entire pager (0 .. 6)
   const currentIndexShared = useSharedValue(todayIndex);
@@ -557,8 +625,8 @@ export default function HomeScreen() {
     if (Platform.OS !== 'web') {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     }
-    setSelectedClass(entry);
-  }, []);
+    setSelectedClass(fullLabEntry(entry, classes));
+  }, [classes]);
 
   const handleEditClass = useCallback((entry: ClassEntry) => {
     setSelectedClass(null);
@@ -708,24 +776,52 @@ export default function HomeScreen() {
 
   const isHomeActive = activeTab === 'home';
 
+  const handleRefresh = useCallback(() => {
+    refresh().catch(() => {});
+  }, [refresh]);
+
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]} edges={['top']}>
+      <BlurTargetView ref={detailBlurTarget} style={styles.blurTarget}>
       <View style={styles.sceneContainer}>
         {/* Home view */}
         <Animated.View
           style={[styles.sceneLayer, homeScreenStyle]}
           pointerEvents={isHomeActive ? 'auto' : 'none'}>
           <View style={styles.header}>
-            <Text style={[styles.kicker, { color: colors.secondaryText }]}>
-              {formatTodayHeader().toUpperCase()}
-            </Text>
+            <View style={styles.headerTopRow}>
+              <Text style={[styles.kicker, { color: colors.secondaryText }]}>
+                {formatTodayHeader().toUpperCase()}
+              </Text>
+              {hasCredentials && (
+                <Pressable
+                  onPress={handleRefresh}
+                  disabled={syncing}
+                  accessibilityRole="button"
+                  accessibilityLabel="Sync timetable"
+                  style={[styles.syncButton, { backgroundColor: colors.surfaceMuted, opacity: syncing ? 0.65 : 1 }]}>
+                  {syncing ? <ActivityIndicator size="small" color={colors.accentText} /> : <Text style={[styles.syncButtonText, { color: colors.accentText }]}>Sync</Text>}
+                </Pressable>
+              )}
+            </View>
             <Text
               style={[styles.title, { color: colors.text }]}
               numberOfLines={1}
               adjustsFontSizeToFit>
               {formatGreeting(profile.student_name)}
             </Text>
-            <Text style={[styles.syncLabel, { color: colors.mutedText }]}>{formatLastSynced(profile.last_updated)}</Text>
+            <View style={styles.syncRow}>
+              <Text style={[styles.syncLabel, { color: syncStatus === 'offline' ? '#C98222' : colors.mutedText }]}>
+                {syncStatus === 'offline' ? 'Offline · showing saved timetable' : formatLastSynced(profile.last_updated)}
+              </Text>
+            </View>
+            {!!syncNotice && <Text style={[styles.syncSuccess, { color: colors.accentText }]}>{syncNotice}</Text>}
+            {!!error && syncStatus !== 'offline' && <Text style={[styles.syncError, { color: '#C98222' }]} numberOfLines={2}>{error}</Text>}
+            {syncStatus === 'offline' && hasCredentials && (
+              <Pressable onPress={handleRefresh} disabled={syncing} style={[styles.retryButton, { borderColor: colors.border }]} accessibilityLabel="Retry timetable sync">
+                <Text style={[styles.retryButtonText, { color: colors.accentText }]}>Retry sync</Text>
+              </Pressable>
+            )}
           </View>
 
           {/* Day pills: Layer 0 = tappable cards, Layer 1 = sliding purple pill, Layer 2 = GPU opacity labels */}
@@ -799,9 +895,11 @@ export default function HomeScreen() {
                     translateX={translateX}
                     dayClasses={classesByDay[day]}
                     isToday={todayIndex === index}
+                    hasCredentials={hasCredentials}
                     colors={colors}
                     isDark={isDark}
                     onPressClass={handlePressClass}
+                    onLogin={showLogin}
                   />
                 ))}
               </Animated.View>
@@ -888,16 +986,20 @@ export default function HomeScreen() {
         onPress={() => setAddClassVisible(true)}
         accessibilityRole="button"
         accessibilityLabel="Add personal class"
+        hitSlop={8}
         style={[styles.addClassButton, { backgroundColor: colors.selectedPill, bottom: insets.bottom + 27 }]}> 
         <Text style={styles.addClassText}>+</Text>
       </Pressable>
+      </BlurTargetView>
 
       <ClassDetailModal
         item={selectedClass}
         visible={selectedClass !== null}
         onClose={() => setSelectedClass(null)}
         colors={colors}
+        isDark={isDark}
         formatTime12={parseTimeRange}
+        blurTarget={detailBlurTarget}
         onEdit={handleEditClass}
         onDelete={handleDeleteClass}
       />
@@ -912,6 +1014,9 @@ export default function HomeScreen() {
 
 const styles = StyleSheet.create({
   screen: {
+    flex: 1,
+  },
+  blurTarget: {
     flex: 1,
   },
   sceneContainer: {
@@ -930,6 +1035,7 @@ const styles = StyleSheet.create({
     paddingTop: 18,
     paddingBottom: 20,
   },
+  headerTopRow: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between' },
   kicker: {
     fontSize: 11,
     fontWeight: '700',
@@ -942,6 +1048,13 @@ const styles = StyleSheet.create({
     letterSpacing: -0.6,
   },
   syncLabel: { fontSize: 12, fontWeight: '500', marginTop: 6 },
+  syncRow: { alignItems: 'center', flexDirection: 'row', gap: 10, marginTop: 2 },
+  syncButton: { borderRadius: 9, minWidth: 48, paddingHorizontal: 10, paddingVertical: 6 },
+  syncButtonText: { fontSize: 11, fontWeight: '800', textAlign: 'center' },
+  syncSuccess: { fontSize: 11, fontWeight: '700', marginTop: 5 },
+  syncError: { fontSize: 11, lineHeight: 15, marginTop: 6, maxWidth: '92%' },
+  retryButton: { alignSelf: 'flex-start', borderRadius: 9, borderWidth: 1, marginTop: 7, paddingHorizontal: 10, paddingVertical: 6 },
+  retryButtonText: { fontSize: 11, fontWeight: '800' },
   dayBar: {
     paddingHorizontal: HORIZONTAL_PADDING,
     marginBottom: 14,
@@ -1182,6 +1295,30 @@ const styles = StyleSheet.create({
     width: 14,
     height: 2,
     borderRadius: 1,
+  },
+  lockBadge: {
+    width: 48,
+    height: 48,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 14,
+  },
+  lockShackle: {
+    position: 'absolute',
+    top: 10,
+    width: 16,
+    height: 14,
+    borderWidth: 3,
+    borderBottomWidth: 0,
+    borderTopLeftRadius: 8,
+    borderTopRightRadius: 8,
+  },
+  lockBody: {
+    width: 24,
+    height: 19,
+    borderRadius: 5,
+    marginTop: 11,
   },
   emptyTitle: {
     fontSize: 16,
