@@ -5,6 +5,7 @@ import Animated, { Easing, runOnJS, useAnimatedStyle, useSharedValue, withTiming
 
 import { useAppTheme } from '@/context/theme-context';
 import { useTimetable } from '@/features/timetable/timetable-context';
+import { useAndroidBackHandler } from '@/hooks/use-android-back-handler';
 
 export function LoginScreen({ visible, onClose, blurTarget }: { visible: boolean; onClose: () => void; blurTarget?: RefObject<ComponentRef<typeof View> | null> }) {
   const { colors, isDark } = useAppTheme();
@@ -26,10 +27,10 @@ export function LoginScreen({ visible, onClose, blurTarget }: { visible: boolean
       setMounted(true);
       progress.value = 0;
       requestAnimationFrame(() => {
-        progress.value = withTiming(1, { duration: 280, easing: Easing.out(Easing.cubic) });
+        progress.value = withTiming(1, { duration: 320, easing: Easing.bezier(0.22, 1, 0.36, 1) });
       });
     } else if (mounted) {
-      progress.value = withTiming(0, { duration: 210, easing: Easing.in(Easing.cubic) }, (finished) => {
+      progress.value = withTiming(0, { duration: 240, easing: Easing.bezier(0.4, 0, 1, 1) }, (finished) => {
         if (finished) runOnJS(setMounted)(false);
       });
     }
@@ -43,6 +44,11 @@ export function LoginScreen({ visible, onClose, blurTarget }: { visible: boolean
       { scale: 0.96 + progress.value * 0.04 },
     ],
   }));
+
+  useAndroidBackHandler(mounted, () => {
+    if (visible) onClose();
+    return true;
+  });
 
   if (!mounted) return null;
 

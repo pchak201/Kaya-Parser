@@ -23,6 +23,7 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { AppColors } from '@/context/theme-context';
+import { useAndroidBackHandler } from '@/hooks/use-android-back-handler';
 
 export type SupportStaff = {
   role: string;
@@ -116,8 +117,8 @@ export function ClassDetailModal({
       progress.value = 0;
       requestAnimationFrame(() => {
         progress.value = withTiming(1, {
-          duration: 280,
-          easing: Easing.out(Easing.poly(4)),
+          duration: 320,
+          easing: Easing.bezier(0.22, 1, 0.36, 1),
         });
       });
     } else if (!visible && mounted && !isClosing.value) {
@@ -143,6 +144,15 @@ export function ClassDetailModal({
       }
     );
   }, [isClosing, progress, finishDismiss]);
+
+  useAndroidBackHandler(mounted, () => {
+    if (confirmDelete) {
+      setConfirmDelete(false);
+      return true;
+    }
+    handleRequestClose();
+    return true;
+  });
 
   const dismissGesture = Gesture.Pan()
     .activeOffsetY([8, 1000])

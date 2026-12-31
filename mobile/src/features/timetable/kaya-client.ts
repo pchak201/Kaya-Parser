@@ -1,6 +1,24 @@
-const KAYA_LOGIN_URL = 'https://kaya.cse.kiit.ac.in/login/';
+const KAYA_HOSTNAME = 'kaya.cse.kiit.ac.in';
+const KAYA_LOGIN_URL = `https://${KAYA_HOSTNAME}/login/`;
 
 export type KayaSyncErrorCode = 'NETWORK' | 'AUTH' | 'FORMAT';
+
+export function isKayaUrl(value: string) {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && url.hostname.toLowerCase() === KAYA_HOSTNAME;
+  } catch {
+    return false;
+  }
+}
+
+function assertKayaResponse(response: Response) {
+  // response.url is the final URL after redirects. Keep all traffic on Kaya so
+  // credentials and session data can never be forwarded to another host.
+  if (response.url && !isKayaUrl(response.url)) {
+    throw new KayaSyncError('NETWORK', 'Kaya redirected to an unexpected address. Sync stopped for your safety.');
+  }
+}
 
 export class KayaSyncError extends Error {
   code: KayaSyncErrorCode;
@@ -161,7 +179,7 @@ function parseHolidays(html: string) {
   return holidays;
 }
 
-function parseDashboard(html: string): KayaTimetableData {
+export function parseDashboard(html: string): KayaTimetableData {
   const profile = parseStudentProfile(html);
   const classes: KayaClass[] = [];
   const buttonMatches = html.match(/<button\b[^>]*data-dashboard-tt-chip[^>]*>/gi) ?? [];
@@ -215,6 +233,7 @@ export async function syncKaya(username: string, password: string): Promise<Kaya
       throw new KayaSyncError('NETWORK', 'Kaya could not be reached. Check your internet connection and try again.');
     }
     if (!loginResponse.ok) throw new KayaSyncError('NETWORK', 'Kaya is unavailable right now. Try again later.');
+    assertKayaResponse(loginResponse);
 
     const loginHtml = await loginResponse.text();
     const csrfMatch = loginHtml.match(/name=["']csrfmiddlewaretoken["'][^>]*value=["']([^"']+)["']/i)
@@ -238,6 +257,7 @@ export async function syncKaya(username: string, password: string): Promise<Kaya
       throw new KayaSyncError('NETWORK', 'Kaya could not be reached. Check your internet connection and try again.');
     }
     if (!response.ok) throw new KayaSyncError('NETWORK', 'Kaya is unavailable right now. Try again later.');
+    assertKayaResponse(response);
 
     const dashboardHtml = await response.text();
     if (/name=["']password["']|id=["']password["']|login form/i.test(dashboardHtml) && !/data-dashboard-tt-chip/i.test(dashboardHtml)) {

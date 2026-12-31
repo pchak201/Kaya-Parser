@@ -14,6 +14,7 @@ Test this on a clean Android device before sharing the APK:
 - [ ] Enable reminders and verify one reminder per lab session.
 - [ ] Change reminder timing to 5 and 15 minutes.
 - [ ] Add, edit, delete, export, and import a personal class.
+- [ ] Confirm a malformed or unknown-field personal-class import is rejected.
 - [ ] Confirm the Personal badge appears on custom classes.
-- [ ] Log out and confirm timetable, credentials, and reminders are cleared.
+- [ ] Log out and confirm credentials, timetable, personal classes, reminders, and Kaya session cookies are cleared.
 - [ ] Test Android back navigation from every overlay.
