@@ -16,14 +16,18 @@ import Animated, {
   Easing,
   Extrapolation,
   interpolate,
+  ReduceMotion,
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
 
-import { AppColors } from '@/context/theme-context';
+import { AppColors, useAppTheme } from '@/context/theme-context';
+import { hasNativeBlurSupport } from '@/features/settings/blur-support';
 import { useAndroidBackHandler } from '@/hooks/use-android-back-handler';
+import { useReducedMotionPreference } from '@/hooks/use-reduced-motion';
+import { strings } from '@/i18n/strings';
 
 export type SupportStaff = {
   role: string;
@@ -68,7 +72,7 @@ function formatSection(section: string) {
 function formatCampusRoom(room: string) {
   const parts = room.split('-');
   if (parts.length === 2 && parts[0].startsWith('C')) {
-    return `${room} (Campus ${parts[0].slice(1)})`;
+    return strings.classDetail.campusRoom(room, parts[0].slice(1));
   }
   return room;
 }
@@ -93,6 +97,10 @@ export function ClassDetailModal({
   onDelete,
 }: Props) {
   const { height: screenHeight } = useWindowDimensions();
+  const { reduceTransparency } = useAppTheme();
+  const blurEnabled = hasNativeBlurSupport() && !reduceTransparency;
+  const reducedMotion = useReducedMotionPreference();
+  const reduceMotionMode = reducedMotion ? ReduceMotion.Always : ReduceMotion.System;
   const [renderedItem, setRenderedItem] = useState<ClassEntry | null>(item);
   const [mounted, setMounted] = useState(visible);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -110,6 +118,8 @@ export function ClassDetailModal({
 
   useEffect(() => {
     if (visible && item) {
+      // Keep the previous item and mount the sheet while its animations run.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setRenderedItem(item);
       setMounted(true);
       isClosing.value = false;
@@ -119,31 +129,32 @@ export function ClassDetailModal({
         progress.value = withTiming(1, {
           duration: 320,
           easing: Easing.bezier(0.22, 1, 0.36, 1),
+          reduceMotion: reduceMotionMode,
         });
       });
     } else if (!visible && mounted && !isClosing.value) {
       isClosing.value = true;
       progress.value = withTiming(
         0,
-        { duration: 200, easing: Easing.in(Easing.cubic) },
+        { duration: 200, easing: Easing.in(Easing.cubic), reduceMotion: reduceMotionMode },
         (finished) => {
           if (finished) runOnJS(finishDismiss)();
         }
       );
     }
-  }, [visible, item, mounted, progress, dragY, isClosing, finishDismiss]);
+  }, [visible, item, mounted, progress, dragY, isClosing, finishDismiss, reduceMotionMode]);
 
   const handleRequestClose = useCallback(() => {
     if (isClosing.value) return;
     isClosing.value = true;
     progress.value = withTiming(
       0,
-      { duration: 210, easing: Easing.in(Easing.cubic) },
+      { duration: 210, easing: Easing.in(Easing.cubic), reduceMotion: reduceMotionMode },
       (finished) => {
         if (finished) runOnJS(finishDismiss)();
       }
     );
-  }, [isClosing, progress, finishDismiss]);
+  }, [isClosing, progress, finishDismiss, reduceMotionMode]);
 
   useAndroidBackHandler(mounted, () => {
     if (confirmDelete) {
@@ -155,7 +166,9 @@ export function ClassDetailModal({
   });
 
   const dismissGesture = Gesture.Pan()
-    .activeOffsetY([8, 1000])
+    // Activate only after a clear downward drag so taps on the action buttons
+    // and normal scrolling inside the sheet still reach their children.
+    .activeOffsetY(8)
     .failOffsetX([-20, 20])
     .onUpdate((event) => {
       if (isClosing.value) return;
@@ -167,7 +180,7 @@ export function ClassDetailModal({
         isClosing.value = true;
         progress.value = withTiming(
           0,
-          { duration: 200, easing: Easing.out(Easing.cubic) },
+          { duration: 200, easing: Easing.out(Easing.cubic), reduceMotion: reduceMotionMode },
           (finished) => {
             if (finished) runOnJS(finishDismiss)();
           }
@@ -176,6 +189,7 @@ export function ClassDetailModal({
         dragY.value = withTiming(0, {
           duration: 180,
           easing: Easing.out(Easing.cubic),
+          reduceMotion: reduceMotionMode,
         });
       }
     });
@@ -208,15 +222,23 @@ export function ClassDetailModal({
 
   return (
     <GestureHandlerRootView style={styles.overlay}>
-        <Animated.View style={[StyleSheet.absoluteFill, backdropStyle]}>
-          <BlurView intensity={15} blurMethod="dimezisBlurViewSdk31Plus" blurTarget={blurTarget} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
-        </Animated.View>
-        <Animated.View style={[styles.backdrop, backdropStyle]}>
-          <Pressable style={styles.backdropPress} onPress={handleRequestClose} />
+        {blurEnabled && (
+          <Animated.View style={[StyleSheet.absoluteFill, backdropStyle]}>
+            <BlurView intensity={15} blurMethod="dimezisBlurViewSdk31Plus" blurTarget={blurTarget} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+          </Animated.View>
+        )}
+        <Animated.View style={[styles.backdrop, !blurEnabled && styles.backdropSolid, backdropStyle]}>
+          <Pressable
+            style={styles.backdropPress}
+            onPress={handleRequestClose}
+            accessibilityRole="button"
+            accessibilityLabel={strings.classDetail.closeA11y}
+          />
         </Animated.View>
 
         <GestureDetector gesture={dismissGesture}>
         <Animated.View
+          accessibilityViewIsModal
           style={[
             styles.sheet,
             {
@@ -226,7 +248,10 @@ export function ClassDetailModal({
             sheetStyle,
           ]}>
           {/* Draggable handle area */}
-          <View style={styles.handleArea}>
+          <View
+            style={styles.handleArea}
+            accessible
+            accessibilityLabel={strings.classDetail.swipeCloseA11y}>
             <View style={[styles.handle, { backgroundColor: colors.border }]} />
           </View>
 
@@ -251,12 +276,12 @@ export function ClassDetailModal({
 
               <View style={[styles.typeBadge, { backgroundColor: typeStyle.bg }]}>
                 <Text style={[styles.typeBadgeText, { color: typeStyle.text }]}>
-	                  {renderedItem.is_custom ? 'PERSONAL' : renderedItem.type}
+	                  {renderedItem.is_custom ? strings.classDetail.personalBadge : renderedItem.type}
                 </Text>
               </View>
             </View>
 
-            <Text style={[styles.courseName, { color: colors.text }]}>
+            <Text accessibilityRole="header" style={[styles.courseName, { color: colors.text }]}>
               {renderedItem.course_name}
             </Text>
 
@@ -266,26 +291,26 @@ export function ClassDetailModal({
                 { backgroundColor: colors.background, borderColor: colors.border },
               ]}>
               <View style={[styles.infoRow, styles.rowBorder, { borderBottomColor: colors.border }]}>
-                <Text style={[styles.infoLabel, { color: colors.secondaryText }]}>Time</Text>
+                <Text style={[styles.infoLabel, { color: colors.secondaryText }]}>{strings.classDetail.timeLabel}</Text>
                 <Text style={[styles.infoValue, { color: colors.text }]}>
-                  {start12} – {end12}
+                  {strings.classDetail.timeRange(start12, end12)}
                 </Text>
               </View>
 
               <View style={[styles.infoRow, styles.rowBorder, { borderBottomColor: colors.border }]}>
-                <Text style={[styles.infoLabel, { color: colors.secondaryText }]}>Day</Text>
+                <Text style={[styles.infoLabel, { color: colors.secondaryText }]}>{strings.classDetail.dayLabel}</Text>
                 <Text style={[styles.infoValue, { color: colors.text }]}>{renderedItem.day}</Text>
               </View>
 
               <View style={styles.infoRow}>
-                <Text style={[styles.infoLabel, { color: colors.secondaryText }]}>Room</Text>
+                <Text style={[styles.infoLabel, { color: colors.secondaryText }]}>{strings.classDetail.roomLabel}</Text>
                 <Text style={[styles.infoValue, { color: colors.text }]}>
                   {formatCampusRoom(renderedItem.room)}
                 </Text>
               </View>
             </View>
 
-            <Text style={[styles.groupLabel, { color: colors.secondaryText }]}>FACULTY</Text>
+            <Text style={[styles.groupLabel, { color: colors.secondaryText }]}>{strings.classDetail.facultySection}</Text>
             <View
               style={[
                 styles.personCard,
@@ -306,6 +331,8 @@ export function ClassDetailModal({
                 <Pressable
                   onPress={() => callNumber(renderedItem.faculty_mobile!)}
                   hitSlop={6}
+                  accessibilityRole="button"
+                  accessibilityLabel={strings.classDetail.callA11y(renderedItem.faculty)}
                   style={({ pressed }) => [
                     styles.callButton,
                     {
@@ -313,7 +340,7 @@ export function ClassDetailModal({
                       opacity: pressed ? 0.72 : 1,
                     },
                   ]}>
-                  <Text style={[styles.callButtonText, { color: typeStyle.text }]}>Call</Text>
+                  <Text style={[styles.callButtonText, { color: typeStyle.text }]}>{strings.common.call}</Text>
                 </Pressable>
               )}
             </View>
@@ -321,7 +348,7 @@ export function ClassDetailModal({
             {staffList.length > 0 && (
               <>
                 <Text style={[styles.groupLabel, { color: colors.secondaryText }]}>
-                  ASSISTANT FACULTY
+                  {strings.classDetail.assistantFacultySection}
                 </Text>
                 {staffList.map((staff, idx) => (
                   <View
@@ -333,7 +360,7 @@ export function ClassDetailModal({
                     ]}>
                     <View style={styles.personCopy}>
                       <View style={styles.staffTitleRow}>
-                        <Text style={[styles.personName, { color: colors.text }]} numberOfLines={1}>
+                        <Text style={[styles.personName, { color: colors.text }]}>
                           {staff.name}
                         </Text>
                         {!!staff.group && (
@@ -363,6 +390,8 @@ export function ClassDetailModal({
                       <Pressable
                         onPress={() => callNumber(staff.mobile)}
                         hitSlop={6}
+                        accessibilityRole="button"
+                        accessibilityLabel={strings.classDetail.callA11y(staff.name)}
                         style={({ pressed }) => [
                           styles.callButton,
                           {
@@ -370,7 +399,7 @@ export function ClassDetailModal({
                             opacity: pressed ? 0.72 : 1,
                           },
                         ]}>
-                        <Text style={[styles.callButtonText, { color: colors.text }]}>Call</Text>
+                        <Text style={[styles.callButtonText, { color: colors.text }]}>{strings.common.call}</Text>
                       </Pressable>
                     )}
                   </View>
@@ -380,15 +409,21 @@ export function ClassDetailModal({
 
             <View style={styles.actionRow}>
               {(renderedItem.is_custom || renderedItem.type === 'CUSTOM') && onEdit && (
-                <Pressable onPress={() => onEdit(renderedItem)} style={[styles.actionButton, { backgroundColor: colors.accentSoft }]}>
-                  <Text style={[styles.closeButtonText, { color: colors.accentText }]}>Edit</Text>
+                <Pressable
+                  onPress={() => onEdit(renderedItem)}
+                  accessibilityRole="button"
+                  accessibilityLabel={strings.classDetail.editA11y}
+                  style={[styles.actionButton, { backgroundColor: colors.accentSoft }]}>
+                  <Text style={[styles.closeButtonText, { color: colors.accentText }]}>{strings.classDetail.edit}</Text>
                 </Pressable>
               )}
               {(renderedItem.is_custom || renderedItem.type === 'CUSTOM') && onDelete && (
                 <Pressable
                   onPress={() => setConfirmDelete(true)}
+                  accessibilityRole="button"
+                  accessibilityLabel={strings.classDetail.deleteA11y}
                   style={[styles.actionButton, { backgroundColor: '#FDECEC' }]}>
-                  <Text style={[styles.closeButtonText, { color: '#C53B3B' }]}>Delete</Text>
+                  <Text style={[styles.closeButtonText, { color: '#C53B3B' }]}>{strings.classDetail.delete}</Text>
                 </Pressable>
               )}
             </View>
@@ -397,16 +432,32 @@ export function ClassDetailModal({
         </GestureDetector>
         {confirmDelete && (
           <View style={styles.confirmOverlay}>
-            <Pressable style={styles.confirmBackdrop} onPress={() => setConfirmDelete(false)} />
-            <View style={[styles.confirmCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-              <Text style={[styles.confirmTitle, { color: colors.text }]}>Delete this class?</Text>
-              <Text style={[styles.confirmMessage, { color: colors.secondaryText }]}>This personal class will be removed from your timetable.</Text>
+            <Pressable
+              style={styles.confirmBackdrop}
+              onPress={() => setConfirmDelete(false)}
+              accessibilityRole="button"
+              accessibilityLabel={strings.classDetail.cancelDeleteA11y}
+            />
+            <View
+              accessibilityViewIsModal
+              role="alertdialog"
+              style={[styles.confirmCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              <Text accessibilityRole="header" style={[styles.confirmTitle, { color: colors.text }]}>{strings.classDetail.confirmTitle}</Text>
+              <Text style={[styles.confirmMessage, { color: colors.secondaryText }]}>{strings.classDetail.confirmMessage}</Text>
               <View style={styles.confirmActions}>
-                <Pressable onPress={() => setConfirmDelete(false)} style={[styles.confirmButton, { backgroundColor: colors.surfaceMuted }]}>
-                  <Text style={[styles.closeButtonText, { color: colors.text }]}>Cancel</Text>
+                <Pressable
+                  onPress={() => setConfirmDelete(false)}
+                  accessibilityRole="button"
+                  accessibilityLabel={strings.common.cancel}
+                  style={[styles.confirmButton, { backgroundColor: colors.surfaceMuted }]}>
+                  <Text style={[styles.closeButtonText, { color: colors.text }]}>{strings.common.cancel}</Text>
                 </Pressable>
-                <Pressable onPress={() => { setConfirmDelete(false); onDelete?.(renderedItem); }} style={[styles.confirmButton, { backgroundColor: '#C53B3B' }]}>
-                  <Text style={[styles.closeButtonText, { color: '#FFFFFF' }]}>Delete</Text>
+                <Pressable
+                  onPress={() => { setConfirmDelete(false); onDelete?.(renderedItem); }}
+                  accessibilityRole="button"
+                  accessibilityLabel={strings.classDetail.confirmDeleteA11y}
+                  style={[styles.confirmButton, { backgroundColor: '#C53B3B' }]}>
+                  <Text style={[styles.closeButtonText, { color: '#FFFFFF' }]}>{strings.classDetail.delete}</Text>
                 </Pressable>
               </View>
             </View>
@@ -433,6 +484,9 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     backgroundColor: 'rgba(0, 0, 0, 0.52)',
+  },
+  backdropSolid: {
+    backgroundColor: 'rgba(0, 0, 0, 0.68)',
   },
   backdropPress: {
     flex: 1,
@@ -557,6 +611,7 @@ const styles = StyleSheet.create({
   },
   staffTitleRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 7,
   },

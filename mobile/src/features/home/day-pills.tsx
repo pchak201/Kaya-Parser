@@ -1,22 +1,42 @@
 import { BlurTargetView, BlurView } from 'expo-blur';
-import { useRef, type ComponentRef } from 'react';
-import { Platform, Pressable, StyleSheet, View } from 'react-native';
-import Animated, { Extrapolation, interpolate, useAnimatedStyle, type SharedValue } from 'react-native-reanimated';
+import { useEffect, useRef, type ComponentRef } from 'react';
+import { StyleSheet } from 'react-native';
+import Animated, {
+  cancelAnimation,
+  Easing,
+  Extrapolation,
+  interpolate,
+  useAnimatedStyle,
+  useSharedValue,
+  withRepeat,
+  withTiming,
+  type SharedValue,
+} from 'react-native-reanimated';
 
-import type { AppColors } from '@/context/theme-context';
+import { ThemePressable as Pressable, ThemeView as View, themeColorTransition } from '@/components/theme-transition';
+import { type AppColors, useAppTheme } from '@/context/theme-context';
 import { DayPillLabel } from '@/features/home/day-pill-label';
 import { HORIZONTAL_PADDING, PILL_GAP } from '@/features/home/home-constants';
+import { hasNativeBlurSupport } from '@/features/settings/blur-support';
 import { DAYS } from '@/features/timetable/time-utils';
+import { strings } from '@/i18n/strings';
 
-const SHORT_DAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'] as const;
-const DAY_LABELS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'] as const;
+const SHORT_DAYS = strings.days.firstLetters;
+const DAY_LABELS = strings.days.short.map((day) => day.toUpperCase());
 
 /** Rich frosted-glass backdrop sized for the small day pills. */
-function DayPillGlass({ isDark, active = false }: { isDark: boolean; active?: boolean }) {
+function DayPillGlass({
+  isDark,
+  active = false,
+  glassSupported,
+}: {
+  isDark: boolean;
+  active?: boolean;
+  glassSupported: boolean;
+}) {
   const target = useRef<ComponentRef<typeof View>>(null);
-  const supported = Platform.OS !== 'android' || Number(Platform.Version) >= 31;
 
-  if (!supported) return null;
+  if (!glassSupported) return null;
 
   const palette = active
     ? isDark
@@ -43,11 +63,11 @@ function DayPillGlass({ isDark, active = false }: { isDark: boolean; active?: bo
           overlay: 'rgba(17, 19, 29, 0.28)',
         }
       : {
-          base: '#EEF1FA',
+          base: '#E4EAF6',
           highlight: '#FFFFFF',
-          accent: '#D9E1F8',
-          accent2: '#DCEEF9',
-          overlay: 'rgba(255, 255, 255, 0.42)',
+          accent: '#C2D0F1',
+          accent2: '#C4E0F2',
+          overlay: 'rgba(255, 255, 255, 0.2)',
         };
 
   return (
@@ -80,7 +100,7 @@ function DayPillGlass({ isDark, active = false }: { isDark: boolean; active?: bo
         intensity={active ? 32 : 40}
         blurMethod="dimezisBlurViewSdk31Plus"
         blurTarget={target}
-        tint={isDark ? 'dark' : 'light'}
+        tint="default"
         style={StyleSheet.absoluteFill}
         pointerEvents="none"
       />
@@ -98,6 +118,10 @@ type DayPillsProps = {
   screenWidth: number;
   translateX: SharedValue<number>;
   todayIndex: number;
+  selectedIndex: number;
+  reducedMotion: boolean;
+  /** Day indexes that currently have a class in progress (highlighted with a pulse). */
+  liveDayIndexes: number[];
   onSelectDay: (index: number) => void;
 };
 
@@ -107,17 +131,79 @@ export function DayPills({
   screenWidth,
   translateX,
   todayIndex,
+  selectedIndex,
+  reducedMotion,
+  liveDayIndexes,
   onSelectDay,
 }: DayPillsProps) {
+  const { reduceTransparency } = useAppTheme();
+  const liveDayKey = liveDayIndexes.join(',');
   const totalGaps = PILL_GAP * (DAYS.length - 1);
   const pillWidth = Math.max(0, (screenWidth - HORIZONTAL_PADDING * 2 - totalGaps) / DAYS.length);
   const pillStep = pillWidth + PILL_GAP;
-  const glassSupported = Platform.OS !== 'android' || Number(Platform.Version) >= 31;
+  const glassSupported = hasNativeBlurSupport() && !reduceTransparency;
   const glassBorder = glassSupported
     ? isDark
       ? 'rgba(255, 255, 255, 0.12)'
-      : 'rgba(255, 255, 255, 0.78)'
+      : 'rgba(91, 105, 136, 0.32)'
     : colors.border;
+
+  const hasLive = liveDayKey.length > 0;
+
+  // Continuous pulse for the day that currently has a class in progress.
+  // 0 = dot at its smallest, 1 = dot at its largest.
+  const livePulse = useSharedValue(0);
+  const liveVisibility = useSharedValue(hasLive ? 1 : 0);
+
+  useEffect(() => {
+    if (!hasLive) return;
+    cancelAnimation(livePulse);
+    if (reducedMotion) {
+      livePulse.value = 1;
+      return;
+    }
+    livePulse.value = 1;
+    livePulse.value = withRepeat(
+      withTiming(0, { duration: 1200, easing: Easing.inOut(Easing.cubic) }),
+      -1,
+      true
+    );
+  }, [hasLive, reducedMotion, livePulse]);
+
+  // Enter smoothly while live. On exit, shrink the dot's current size straight
+  // to nothing and fade the ring in the same 300ms window — no extra cycles,
+  // no JS-thread reads, all handled on the UI thread.
+  useEffect(() => {
+    cancelAnimation(liveVisibility);
+    if (hasLive) {
+      if (reducedMotion) {
+        liveVisibility.value = 1;
+        return;
+      }
+      liveVisibility.value = withTiming(1, {
+        duration: 220,
+        easing: Easing.out(Easing.cubic),
+      });
+      return;
+    }
+
+    if (reducedMotion) {
+      cancelAnimation(livePulse);
+      livePulse.value = 0;
+      liveVisibility.value = 0;
+      return;
+    }
+
+    // Assigning a new timing replaces the running pulse from its current value.
+    livePulse.value = withTiming(0, {
+      duration: 300,
+      easing: Easing.out(Easing.cubic),
+    });
+    liveVisibility.value = withTiming(0, {
+      duration: 300,
+      easing: Easing.in(Easing.cubic),
+    });
+  }, [hasLive, reducedMotion, liveVisibility, livePulse]);
 
   const pillIndicatorStyle = useAnimatedStyle(() => {
     if (screenWidth <= 0) return { opacity: 1, transform: [{ translateX: 0 }, { scaleX: 1 }] };
@@ -125,7 +211,7 @@ export function DayPills({
     const clamped = Math.max(0, Math.min(DAYS.length - 1, progress));
     // Subtle liquid stretch peaking at midpoint between two pills
     const midDistance = Math.abs((progress - Math.floor(progress)) - 0.5) * 2;
-    const stretch = interpolate(midDistance, [0, 1], [1.06, 1], Extrapolation.CLAMP);
+    const stretch = reducedMotion ? 1 : interpolate(midDistance, [0, 1], [1.06, 1], Extrapolation.CLAMP);
     let x = clamped;
     let opacity = 1;
     if (progress > DAYS.length - 1) {
@@ -146,7 +232,7 @@ export function DayPills({
     if (screenWidth <= 0) return { opacity: 0 };
     const progress = -translateX.value / screenWidth - 1;
     const midDistance = Math.abs((progress - Math.floor(progress)) - 0.5) * 2;
-    const stretch = interpolate(midDistance, [0, 1], [1.06, 1], Extrapolation.CLAMP);
+    const stretch = reducedMotion ? 1 : interpolate(midDistance, [0, 1], [1.06, 1], Extrapolation.CLAMP);
     let x = 0;
     let opacity = 0;
     if (progress > DAYS.length - 1) {
@@ -163,15 +249,40 @@ export function DayPills({
     };
   });
 
+  // Pulsing ring + dot drawn above the selected-day indicator so it is always visible.
+  const liveRingStyle = useAnimatedStyle(() => {
+    const pulseOpacity = reducedMotion
+      ? 1
+      : interpolate(livePulse.value, [0, 1], [0.35, 1], Extrapolation.CLAMP);
+    return { opacity: liveVisibility.value * pulseOpacity };
+  });
+  const liveDotStyle = useAnimatedStyle(() => {
+    const pulseScale = reducedMotion
+      ? 1
+      : interpolate(livePulse.value, [0, 1], [0.75, 1.25], Extrapolation.CLAMP);
+    return {
+      transform: [{ scale: pulseScale * liveVisibility.value }],
+      opacity: liveVisibility.value,
+    };
+  });
+
   return (
     <View style={styles.dayBar}>
-      <View style={styles.dayBarInner}>
+      <View
+        style={styles.dayBarInner}
+        accessibilityRole="tablist"
+        accessibilityLabel={strings.home.dayPills.tablistA11y}>
         {DAYS.map((day, index) => (
           <Pressable
             key={day}
             onPress={() => onSelectDay(index)}
             accessibilityRole="tab"
-            accessibilityLabel={day}
+            accessibilityLabel={strings.home.dayPills.dayA11y(day, todayIndex === index)}
+            accessibilityHint={strings.home.dayPills.dayHint(day)}
+            accessibilityState={{
+              selected: selectedIndex === index,
+            }}
+            containerStyle={styles.dayPillSlot}
             style={[
               styles.dayPill,
               {
@@ -179,7 +290,7 @@ export function DayPills({
                 borderColor: glassBorder,
               },
             ]}>
-            <DayPillGlass isDark={isDark} />
+            <DayPillGlass isDark={isDark} glassSupported={glassSupported} />
           </Pressable>
         ))}
 
@@ -194,17 +305,18 @@ export function DayPills({
                 borderColor: glassSupported
                   ? isDark
                     ? 'rgba(255, 255, 255, 0.24)'
-                    : 'rgba(255, 255, 255, 0.38)'
+                    : 'rgba(255, 255, 255, 0.58)'
                   : colors.selectedPill,
                 shadowColor: colors.selectedPill,
                 shadowOpacity: isDark ? 0.5 : 0.35,
                 shadowRadius: 10,
                 shadowOffset: { width: 0, height: 4 },
               },
+              themeColorTransition,
               pillIndicatorStyle,
             ]}>
             <View style={styles.indicatorGlassClip} pointerEvents="none">
-              <DayPillGlass isDark={isDark} active />
+              <DayPillGlass isDark={isDark} active glassSupported={glassSupported} />
             </View>
           </Animated.View>
         )}
@@ -220,22 +332,43 @@ export function DayPills({
                 borderColor: glassSupported
                   ? isDark
                     ? 'rgba(255, 255, 255, 0.24)'
-                    : 'rgba(255, 255, 255, 0.38)'
+                    : 'rgba(255, 255, 255, 0.58)'
                   : colors.selectedPill,
                 shadowColor: colors.selectedPill,
                 shadowOpacity: isDark ? 0.5 : 0.35,
                 shadowRadius: 10,
                 shadowOffset: { width: 0, height: 4 },
               },
+              themeColorTransition,
               wrapIndicatorStyle,
             ]}>
             <View style={styles.indicatorGlassClip} pointerEvents="none">
-              <DayPillGlass isDark={isDark} active />
+              <DayPillGlass isDark={isDark} active glassSupported={glassSupported} />
             </View>
           </Animated.View>
         )}
 
-        <View pointerEvents="none" style={styles.pillLabelsRow}>
+        {pillWidth > 0 && (
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.liveRing,
+              {
+                width: pillWidth,
+                left: todayIndex * pillStep,
+                borderColor: '#FFFFFF',
+              },
+              liveRingStyle,
+            ]}>
+            <Animated.View style={[styles.liveDot, liveDotStyle]} />
+          </Animated.View>
+        )}
+
+        <View
+          pointerEvents="none"
+          accessible={false}
+          importantForAccessibility="no-hide-descendants"
+          style={styles.pillLabelsRow}>
           {DAYS.map((day, index) => (
             <DayPillLabel
               key={day}
@@ -282,8 +415,11 @@ const styles = StyleSheet.create({
     borderRadius: 11,
     overflow: 'hidden',
   },
-  dayPill: {
+  dayPillSlot: {
     flex: 1,
+    position: 'relative',
+  },
+  dayPill: {
     height: 44,
     borderRadius: 12,
     borderWidth: 1,
@@ -291,6 +427,25 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     position: 'relative',
+  },
+  liveRing: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    borderRadius: 12,
+    borderWidth: 2,
+    zIndex: 3,
+  },
+  liveDot: {
+    position: 'absolute',
+    top: 3,
+    right: 3,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#22C55E',
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
   },
   glassBlob: {
     position: 'absolute',

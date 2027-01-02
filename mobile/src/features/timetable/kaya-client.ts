@@ -1,3 +1,5 @@
+import { strings } from '../../i18n/strings.ts';
+
 const KAYA_HOSTNAME = 'kaya.cse.kiit.ac.in';
 const KAYA_LOGIN_URL = `https://${KAYA_HOSTNAME}/login/`;
 
@@ -16,7 +18,7 @@ function assertKayaResponse(response: Response) {
   // response.url is the final URL after redirects. Keep all traffic on Kaya so
   // credentials and session data can never be forwarded to another host.
   if (response.url && !isKayaUrl(response.url)) {
-    throw new KayaSyncError('NETWORK', 'Kaya redirected to an unexpected address. Sync stopped for your safety.');
+    throw new KayaSyncError('NETWORK', strings.errors.kaya.unsafeRedirect);
   }
 }
 
@@ -63,7 +65,6 @@ export type KayaTimetableData = {
   year: string;
   term: string;
   timetable_published: string;
-  holidays: Record<string, unknown>[];
   classes: KayaClass[];
 };
 
@@ -162,23 +163,6 @@ function parseStudentProfile(html: string) {
   return profile;
 }
 
-function parseHolidays(html: string) {
-  const holidays: Record<string, unknown>[] = [];
-  const scripts = html.match(/<script\b[\s\S]*?<\/script>/gi) ?? [];
-  for (const script of scripts) {
-    if (!/holiday/i.test(script)) continue;
-    const match = script.match(/(?:holidays|holiday_list)\s*=\s*(\[[\s\S]*?\])/i);
-    if (!match) continue;
-    try {
-      const value = JSON.parse(decodeHtml(match[1]));
-      if (Array.isArray(value)) holidays.push(...value.filter((item): item is Record<string, unknown> => !!item && typeof item === 'object'));
-    } catch {
-      // Kaya may include JavaScript that is not valid JSON; ignore it.
-    }
-  }
-  return holidays;
-}
-
 export function parseDashboard(html: string): KayaTimetableData {
   const profile = parseStudentProfile(html);
   const classes: KayaClass[] = [];
@@ -200,12 +184,11 @@ export function parseDashboard(html: string): KayaTimetableData {
     });
   }
 
-  if (classes.length === 0) throw new Error('No timetable entries found. Kaya may have changed its page or the login failed.');
+  if (classes.length === 0) throw new Error(strings.errors.kaya.noEntries);
   classes.sort((a, b) => a.time.localeCompare(b.time));
   return {
     ...profile,
     last_updated: new Date().toISOString(),
-    holidays: parseHolidays(html),
     classes,
   };
 }
@@ -230,15 +213,15 @@ export async function syncKaya(username: string, password: string): Promise<Kaya
         signal: controller.signal,
       });
     } catch {
-      throw new KayaSyncError('NETWORK', 'Kaya could not be reached. Check your internet connection and try again.');
+      throw new KayaSyncError('NETWORK', strings.errors.kaya.unreachable);
     }
-    if (!loginResponse.ok) throw new KayaSyncError('NETWORK', 'Kaya is unavailable right now. Try again later.');
+    if (!loginResponse.ok) throw new KayaSyncError('NETWORK', strings.errors.kaya.unavailable);
     assertKayaResponse(loginResponse);
 
     const loginHtml = await loginResponse.text();
     const csrfMatch = loginHtml.match(/name=["']csrfmiddlewaretoken["'][^>]*value=["']([^"']+)["']/i)
       ?? loginHtml.match(/value=["']([^"']+)["'][^>]*name=["']csrfmiddlewaretoken["']/i);
-    if (!csrfMatch) throw new KayaSyncError('FORMAT', 'Kaya’s login page has changed. The timetable could not be read.');
+    if (!csrfMatch) throw new KayaSyncError('FORMAT', strings.errors.kaya.loginPageChanged);
 
     let response: Response;
     try {
@@ -254,23 +237,23 @@ export async function syncKaya(username: string, password: string): Promise<Kaya
         signal: controller.signal,
       });
     } catch {
-      throw new KayaSyncError('NETWORK', 'Kaya could not be reached. Check your internet connection and try again.');
+      throw new KayaSyncError('NETWORK', strings.errors.kaya.unreachable);
     }
-    if (!response.ok) throw new KayaSyncError('NETWORK', 'Kaya is unavailable right now. Try again later.');
+    if (!response.ok) throw new KayaSyncError('NETWORK', strings.errors.kaya.unavailable);
     assertKayaResponse(response);
 
     const dashboardHtml = await response.text();
     if (/name=["']password["']|id=["']password["']|login form/i.test(dashboardHtml) && !/data-dashboard-tt-chip/i.test(dashboardHtml)) {
-      throw new KayaSyncError('AUTH', 'Your Kaya session needs attention. Please sign in again.');
+      throw new KayaSyncError('AUTH', strings.errors.kaya.sessionExpired);
     }
     if (/invalid|incorrect|login failed/i.test(stripTags(dashboardHtml)) && !/data-dashboard-tt-chip/i.test(dashboardHtml)) {
-      throw new KayaSyncError('AUTH', 'Login failed. Check your Kaya username and password.');
+      throw new KayaSyncError('AUTH', strings.errors.kaya.loginFailed);
     }
     try {
       return parseDashboard(dashboardHtml);
     } catch (error) {
       if (error instanceof KayaSyncError) throw error;
-      throw new KayaSyncError('FORMAT', 'Kaya’s timetable format changed. The timetable could not be read.');
+      throw new KayaSyncError('FORMAT', strings.errors.kaya.timetableChanged);
     }
   } finally {
     clearTimeout(timeout);

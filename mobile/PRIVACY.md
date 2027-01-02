@@ -12,6 +12,7 @@ Konnect is a timetable companion for the Kaya portal.
 - Kaya session cookies are held by the device's native networking layer while
   logged in and are cleared on logout.
 - Class reminders are scheduled as local notifications on the device.
+- Exporting personal classes to the calendar requests calendar permission and writes the events locally on the device. Calendar data is not sent anywhere.
 - Konnect does not use a separate backend, analytics, or advertising, and does
   not sell or share personal data with third parties.
 - Logging out removes the saved credentials, cached timetable and profile data,

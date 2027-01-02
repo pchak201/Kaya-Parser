@@ -6,26 +6,37 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   Extrapolation,
   interpolate,
+  ReduceMotion,
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
-  withSpring,
   withTiming,
 } from 'react-native-reanimated';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { ThemeView } from '@/components/theme-transition';
 import { useAppTheme } from '@/context/theme-context';
 import { AddClassModal } from '@/features/custom-classes/add-class-modal';
 import { ClassDetailModal, type ClassEntry } from '@/features/custom-classes/class-detail-modal';
 import { BottomDock } from '@/features/home/bottom-dock';
-import { SNAP_EASING, TAB_SPRING } from '@/features/home/home-constants';
+import { SNAP_EASING } from '@/features/home/home-constants';
 import { DayPage } from '@/features/home/day-page';
 import { DayPills } from '@/features/home/day-pills';
 import { HomeHeader } from '@/features/home/home-header';
 import { SettingsView, type StudentProfile } from '@/features/settings/settings-view';
 import { useTimetable, type TimetableClass } from '@/features/timetable/timetable-context';
-import { DAYS, fullLabEntry, parseTimeRange, type Day } from '@/features/timetable/time-utils';
+import {
+  DAYS,
+  fullLabEntry,
+  getLiveDayIndexes,
+  getLiveIndexes,
+  getLocalDayIndex,
+  parseTimeRange,
+  type Day,
+} from '@/features/timetable/time-utils';
 import { useAndroidBackHandler } from '@/hooks/use-android-back-handler';
+import { useLocalClock } from '@/hooks/use-local-clock';
+import { useReducedMotionPreference } from '@/hooks/use-reduced-motion';
 
 type ActiveTab = 'home' | 'settings';
 
@@ -55,24 +66,9 @@ function rubberBand(overshoot: number, dimension: number) {
 
 export default function HomeScreen() {
   const { colors, isDark } = useAppTheme();
-  const { data, classes, hasCredentials, showLogin, deleteCustomClass, refresh, syncing, syncStatus, syncNotice, error } = useTimetable();
+  const { data, classes, hasCredentials, needsLogin, showLogin, deleteCustomClass, refresh, syncing, syncStatus, syncNotice, error } = useTimetable();
   const { width: screenWidth } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-
-  const todayIndex = new Date().getDay();
-  const [selectedClass, setSelectedClass] = useState<ClassEntry | null>(null);
-  const [addClassVisible, setAddClassVisible] = useState(false);
-  const [editingClass, setEditingClass] = useState<TimetableClass | null>(null);
-  const [activeTab, setActiveTab] = useState<ActiveTab>('home');
-  const detailBlurTarget = useRef<ComponentRef<typeof View>>(null);
-
-  // Single GPU-only transform value for the entire pager (extended loop positions 0 .. 8)
-  const currentPositionShared = useSharedValue(todayIndex + FIRST_REAL_POSITION);
-  const translateX = useSharedValue(-(todayIndex + FIRST_REAL_POSITION) * screenWidth);
-  const dragStartX = useSharedValue(-(todayIndex + FIRST_REAL_POSITION) * screenWidth);
-  const tabProgress = useSharedValue(0);
-
-  const profile = data as unknown as StudentProfile;
 
   const classesByDay = useMemo(() => {
     const grouped: Record<Day, ClassEntry[]> = {
@@ -100,6 +96,35 @@ export default function HomeScreen() {
     return grouped;
   }, [classes]);
 
+  const now = useLocalClock(classesByDay);
+  const todayIndex = getLocalDayIndex(now);
+  const previousTodayIndex = useRef(todayIndex);
+  const reducedMotion = useReducedMotionPreference();
+  const [selectedClass, setSelectedClass] = useState<ClassEntry | null>(null);
+  const [addClassVisible, setAddClassVisible] = useState(false);
+  const [editingClass, setEditingClass] = useState<TimetableClass | null>(null);
+  const [activeTab, setActiveTab] = useState<ActiveTab>('home');
+  const [selectedDayIndex, setSelectedDayIndex] = useState(todayIndex);
+  const detailBlurTarget = useRef<ComponentRef<typeof View>>(null);
+
+  // Single GPU-only transform value for the entire pager (extended loop positions 0 .. 8)
+  const currentPositionShared = useSharedValue(todayIndex + FIRST_REAL_POSITION);
+  const translateX = useSharedValue(-(todayIndex + FIRST_REAL_POSITION) * screenWidth);
+  const dragStartX = useSharedValue(-(todayIndex + FIRST_REAL_POSITION) * screenWidth);
+  const tabProgress = useSharedValue(0);
+
+  const profile = data as unknown as StudentProfile;
+
+  const todayLiveIndex = useMemo(() => {
+    const todayClasses = classesByDay[DAYS[todayIndex]] ?? [];
+    return getLiveIndexes(todayClasses, true, now).currentIndex;
+  }, [classesByDay, todayIndex, now]);
+
+  const liveDayIndexes = useMemo(
+    () => getLiveDayIndexes(classesByDay, selectedDayIndex, todayIndex, now),
+    [classesByDay, selectedDayIndex, todayIndex, now]
+  );
+
   // Keep translateX aligned if screen width changes (e.g. orientation/split-screen)
   useEffect(() => {
     if (screenWidth > 0) {
@@ -116,10 +141,8 @@ export default function HomeScreen() {
 
   const handleEditClass = useCallback((entry: ClassEntry) => {
     setSelectedClass(null);
-    setTimeout(() => {
-      setEditingClass(entry as TimetableClass);
-      setAddClassVisible(true);
-    }, 230);
+    setEditingClass(entry as TimetableClass);
+    setAddClassVisible(true);
   }, []);
 
   const handleDeleteClass = useCallback(async (entry: ClassEntry) => {
@@ -130,16 +153,32 @@ export default function HomeScreen() {
   }, [deleteCustomClass]);
 
   const handleSwitchTab = useCallback(
-    (tab: ActiveTab) => {
+    (tab: ActiveTab, options?: { haptic?: boolean }) => {
       if (tab === activeTab) return;
-      triggerHaptic();
+      // Suppressing the app haptic avoids a double buzz when the OS already
+      // plays one for the hardware back button / back gesture.
+      if (options?.haptic !== false) triggerHaptic();
       setActiveTab(tab);
-      tabProgress.value = withSpring(tab === 'settings' ? 1 : 0, TAB_SPRING);
+      const target = tab === 'settings' ? 1 : 0;
+      if (reducedMotion) {
+        tabProgress.value = target;
+      } else {
+        tabProgress.value = withTiming(target, {
+          duration: 300,
+          easing: SNAP_EASING,
+        });
+      }
     },
-    [activeTab, tabProgress]
+    [activeTab, reducedMotion, tabProgress]
   );
 
-  const onDaySettled = useCallback(() => {
+  const onDaySettled = useCallback((position: number) => {
+    const index = position === 0
+      ? DAYS.length - 1
+      : position === LAST_LOOP_POSITION
+        ? 0
+        : position - FIRST_REAL_POSITION;
+    setSelectedDayIndex(index);
     triggerHaptic();
   }, []);
 
@@ -192,7 +231,11 @@ export default function HomeScreen() {
 
         translateX.value = withTiming(
           -target * screenWidth,
-          { duration, easing: SNAP_EASING },
+          {
+            duration,
+            easing: SNAP_EASING,
+            reduceMotion: reducedMotion ? ReduceMotion.Always : ReduceMotion.System,
+          },
           (finished) => {
             if (!finished) return;
             // A cloned edge page is showing now; swap to its real counterpart
@@ -205,12 +248,12 @@ export default function HomeScreen() {
               translateX.value = -FIRST_REAL_POSITION * screenWidth;
             }
             if (didChange) {
-              runOnJS(onDaySettled)();
+              runOnJS(onDaySettled)(target);
             }
           }
         );
       });
-  }, [screenWidth, translateX, dragStartX, currentPositionShared, onDaySettled]);
+  }, [screenWidth, translateX, dragStartX, currentPositionShared, onDaySettled, reducedMotion]);
 
   const handleSelectDay = useCallback(
     (index: number) => {
@@ -225,37 +268,54 @@ export default function HomeScreen() {
       }
 
       const target = index + FIRST_REAL_POSITION;
-      if (target === current) return;
+      if (target === current) {
+        setSelectedDayIndex(index);
+        return;
+      }
 
       currentPositionShared.value = target;
+      setSelectedDayIndex(index);
       triggerHaptic();
 
-      translateX.value = withTiming(-target * screenWidth, {
-        duration: 280,
-        easing: SNAP_EASING,
-      });
+      if (reducedMotion) {
+        translateX.value = -target * screenWidth;
+      } else {
+        translateX.value = withTiming(-target * screenWidth, {
+          duration: 280,
+          easing: SNAP_EASING,
+        });
+      }
     },
-    [screenWidth, currentPositionShared, translateX]
+    [screenWidth, currentPositionShared, translateX, reducedMotion]
   );
+
+  useEffect(() => {
+    const previous = previousTodayIndex.current;
+    if (previous === todayIndex) return;
+    previousTodayIndex.current = todayIndex;
+    if (selectedDayIndex === previous) {
+      handleSelectDay(todayIndex);
+    }
+  }, [todayIndex, selectedDayIndex, handleSelectDay]);
 
   // Only TWO GPU transform styles update per frame!
   const pagerTrackStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: translateX.value }],
   }));
 
-  const homeScreenStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(tabProgress.value, [0, 0.7, 1], [1, 0.25, 0], Extrapolation.CLAMP),
-    transform: [
-      { translateX: interpolate(tabProgress.value, [0, 1], [0, -24]) },
-      { scale: interpolate(tabProgress.value, [0, 1], [1, 0.975], Extrapolation.CLAMP) },
-    ],
-  }));
-
+  // Settings slides in as an opaque panel over the fully visible Home screen,
+  // avoiding a cross-fade of two translucent layers (which flashes in light mode).
   const settingsScreenStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(tabProgress.value, [0, 0.3, 1], [0, 0.25, 1], Extrapolation.CLAMP),
+    opacity: tabProgress.value > 0.001 ? 1 : 0,
     transform: [
-      { translateX: interpolate(tabProgress.value, [0, 1], [24, 0]) },
-      { scale: interpolate(tabProgress.value, [0, 1], [0.975, 1], Extrapolation.CLAMP) },
+      {
+        translateX: interpolate(
+          tabProgress.value,
+          [0, 1],
+          [screenWidth, 0],
+          Extrapolation.CLAMP
+        ),
+      },
     ],
   }));
 
@@ -275,7 +335,7 @@ export default function HomeScreen() {
       return true;
     }
     if (activeTab === 'settings') {
-      handleSwitchTab('home');
+      handleSwitchTab('home', { haptic: false });
       return true;
     }
     return false;
@@ -287,23 +347,39 @@ export default function HomeScreen() {
   }, [refresh]);
 
   return (
-    <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]} edges={['top']}>
+    <View style={styles.screen}>
+      <ThemeView
+        pointerEvents="none"
+        style={[styles.screenBackdrop, { backgroundColor: colors.background }]}
+      />
+      <SafeAreaView style={styles.safeArea} edges={['top']}>
       <BlurTargetView ref={detailBlurTarget} style={styles.blurTarget}>
         <View style={styles.sceneContainer}>
+          {/* Shared animated base layer inside the blur target so the dock's
+              blurred backdrop is identical on Home and Settings. */}
+          <ThemeView
+            pointerEvents="none"
+            style={[styles.sceneBackdrop, { backgroundColor: colors.background }]}
+          />
           {/* Home view */}
-          <Animated.View
-            style={[styles.sceneLayer, homeScreenStyle]}
-            pointerEvents={isHomeActive ? 'auto' : 'none'}>
+          <View
+            style={styles.sceneLayer}
+            pointerEvents={isHomeActive ? 'auto' : 'none'}
+            accessibilityElementsHidden={!isHomeActive}
+            importantForAccessibility={isHomeActive ? 'auto' : 'no-hide-descendants'}>
             <HomeHeader
               colors={colors}
               isDark={isDark}
+              now={now}
               profile={profile}
               syncing={syncing}
               syncStatus={syncStatus}
               syncNotice={syncNotice}
               error={error}
               hasCredentials={hasCredentials}
+              needsLogin={needsLogin}
               onRefresh={handleRefresh}
+              onLogin={showLogin}
             />
 
             <DayPills
@@ -312,6 +388,9 @@ export default function HomeScreen() {
               screenWidth={screenWidth}
               translateX={translateX}
               todayIndex={todayIndex}
+              selectedIndex={selectedDayIndex}
+              reducedMotion={reducedMotion}
+              liveDayIndexes={liveDayIndexes}
               onSelectDay={handleSelectDay}
             />
 
@@ -331,8 +410,9 @@ export default function HomeScreen() {
                       position={position}
                       screenWidth={screenWidth}
                       translateX={translateX}
+                      reducedMotion={reducedMotion}
                       dayClasses={classesByDay[day]}
-                      isToday={todayIndex === index}
+                      liveClassIndex={index === todayIndex ? todayLiveIndex : -1}
                       hasCredentials={hasCredentials}
                       colors={colors}
                       isDark={isDark}
@@ -343,12 +423,24 @@ export default function HomeScreen() {
                 </Animated.View>
               </GestureDetector>
             </View>
-          </Animated.View>
+          </View>
 
           {/* Settings view */}
           <Animated.View
             style={[styles.sceneLayer, settingsScreenStyle]}
-            pointerEvents={!isHomeActive ? 'auto' : 'none'}>
+            pointerEvents={!isHomeActive ? 'auto' : 'none'}
+            accessibilityElementsHidden={isHomeActive}
+            importantForAccessibility={isHomeActive ? 'no-hide-descendants' : 'auto'}>
+            <ThemeView
+              pointerEvents="none"
+              style={[
+                styles.settingsBackdrop,
+                {
+                  backgroundColor: colors.background,
+                  borderLeftColor: colors.border,
+                },
+              ]}
+            />
             <SettingsView profile={profile} active={!isHomeActive} />
           </Animated.View>
         </View>
@@ -382,12 +474,23 @@ export default function HomeScreen() {
         blurTarget={detailBlurTarget}
         onClose={() => { setAddClassVisible(false); setEditingClass(null); }}
       />
-    </SafeAreaView>
+      </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   screen: {
+    flex: 1,
+  },
+  screenBackdrop: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+  },
+  safeArea: {
     flex: 1,
   },
   blurTarget: {
@@ -397,12 +500,27 @@ const styles = StyleSheet.create({
     flex: 1,
     position: 'relative',
   },
+  sceneBackdrop: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+  },
   sceneLayer: {
     position: 'absolute',
     top: 0,
     right: 0,
     bottom: 0,
     left: 0,
+  },
+  settingsBackdrop: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    borderLeftWidth: StyleSheet.hairlineWidth,
   },
   pagerViewport: {
     flex: 1,

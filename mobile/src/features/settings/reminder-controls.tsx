@@ -1,9 +1,8 @@
 import { useEffect } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet } from 'react-native';
 import Animated, {
   Easing,
   interpolate,
-  interpolateColor,
   useAnimatedStyle,
   useSharedValue,
   withSpring,
@@ -11,8 +10,10 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 
+import { ThemeText as Text, ThemeView as View } from '@/components/theme-transition';
 import type { AppColors } from '@/context/theme-context';
 import { FrostedBackdrop } from '@/features/settings/frosted-backdrop';
+import { strings } from '@/i18n/strings';
 
 const TOGGLE_WIDTH = 52;
 const TOGGLE_HEIGHT = 30;
@@ -32,12 +33,8 @@ export function AnimatedToggle({ value, colors }: { value: boolean; colors: AppC
     progress.value = withSpring(value ? 1 : 0, TOGGLE_SPRING);
   }, [value, progress]);
 
-  const trackStyle = useAnimatedStyle(() => ({
-    backgroundColor: interpolateColor(
-      progress.value,
-      [0, 1],
-      [colors.surfaceMuted, colors.selectedPill]
-    ),
+  const activeOpacityStyle = useAnimatedStyle(() => ({
+    opacity: progress.value,
   }));
 
   const knobStyle = useAnimatedStyle(() => ({
@@ -49,9 +46,14 @@ export function AnimatedToggle({ value, colors }: { value: boolean; colors: AppC
   }));
 
   return (
-    <Animated.View style={[styles.toggle, trackStyle]}>
+    <View style={[styles.toggle, { backgroundColor: colors.surfaceMuted }]}>
+      <Animated.View
+        pointerEvents="none"
+        style={[styles.toggleActiveLayer, activeOpacityStyle]}>
+        <View style={[styles.toggleActiveLayer, { backgroundColor: colors.selectedPill }]} />
+      </Animated.View>
       <Animated.View style={[styles.toggleKnob, knobStyle]} />
-    </Animated.View>
+    </View>
   );
 }
 
@@ -72,15 +74,28 @@ function TimingOptionLabel({
   colors: AppColors;
 }) {
   // Cross-fade the label color continuously as the sliding pill travels between options.
-  const labelStyle = useAnimatedStyle(() => {
+  const inactiveOpacityStyle = useAnimatedStyle(() => {
     const active = Math.max(0, Math.min(1, 1 - Math.abs(progress.value - index)));
-    return {
-      color: interpolateColor(active, [0, 1], [colors.secondaryText, '#FFFFFF']),
-    };
+    return { opacity: 1 - active };
+  });
+  const activeOpacityStyle = useAnimatedStyle(() => {
+    const active = Math.max(0, Math.min(1, 1 - Math.abs(progress.value - index)));
+    return { opacity: active };
   });
 
   return (
-    <Animated.Text style={[styles.timingOptionText, labelStyle]}>{minutes} min</Animated.Text>
+    <View style={styles.timingOptionLabelWrap}>
+      <Animated.View style={inactiveOpacityStyle}>
+        <Text style={[styles.timingOptionText, { color: colors.secondaryText }]}>
+          {strings.settings.reminders.optionText(minutes)}
+        </Text>
+      </Animated.View>
+      <Animated.View style={[styles.timingOptionLabelOverlay, activeOpacityStyle]}>
+        <Text style={[styles.timingOptionText, { color: '#FFFFFF' }]}>
+          {strings.settings.reminders.optionText(minutes)}
+        </Text>
+      </Animated.View>
+    </View>
   );
 }
 
@@ -128,20 +143,23 @@ function TimingSelector({
       }}>
       <Animated.View
         pointerEvents="none"
-        style={[
-          styles.timingIndicator,
-          {
-            backgroundColor: colors.selectedPill,
-            shadowColor: colors.selectedPill,
-          },
-          indicatorStyle,
-        ]}
-      />
+        style={[styles.timingIndicator, indicatorStyle]}>
+        <View
+          style={[
+            styles.timingIndicatorFill,
+            {
+              backgroundColor: colors.selectedPill,
+              shadowColor: colors.selectedPill,
+            },
+          ]}
+        />
+      </Animated.View>
       {TIMING_OPTIONS.map((minutes, index) => (
         <Pressable
           key={minutes}
           onPress={() => onSelect(minutes)}
           accessibilityRole="radio"
+          accessibilityLabel={strings.settings.reminders.optionLabel(minutes)}
           accessibilityState={{ checked: reminderMinutes === minutes }}
           style={styles.timingOptionPressable}>
           <TimingOptionLabel
@@ -205,7 +223,7 @@ export function ReminderTimingPanel({
         <Animated.View style={innerStyle}>
           <View style={[styles.reminderTiming, { backgroundColor: colors.card, borderColor: colors.border }]}>
             <FrostedBackdrop isDark={isDark} intensity={18} />
-            <Text style={[styles.reminderTimingLabel, { color: colors.secondaryText }]}>Reminder timing</Text>
+            <Text style={[styles.reminderTimingLabel, { color: colors.secondaryText }]}>{strings.settings.reminders.timingLabel}</Text>
             <TimingSelector
               reminderMinutes={reminderMinutes}
               onSelect={onSelect}
@@ -220,11 +238,20 @@ export function ReminderTimingPanel({
 
 const styles = StyleSheet.create({
   toggle: {
+    position: 'relative',
     borderRadius: TOGGLE_HEIGHT / 2,
     height: TOGGLE_HEIGHT,
     justifyContent: 'center',
     paddingHorizontal: TOGGLE_PADDING,
     width: TOGGLE_WIDTH,
+  },
+  toggleActiveLayer: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    borderRadius: TOGGLE_HEIGHT / 2,
   },
   toggleKnob: {
     backgroundColor: '#FFFFFF',
@@ -269,11 +296,31 @@ const styles = StyleSheet.create({
     top: TIMING_TRACK_PADDING,
     bottom: TIMING_TRACK_PADDING,
     left: TIMING_TRACK_PADDING,
+  },
+  timingIndicatorFill: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
     borderRadius: 8,
     shadowOpacity: 0.28,
     shadowRadius: 6,
     shadowOffset: { width: 0, height: 2 },
     elevation: 2,
+  },
+  timingOptionLabelWrap: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  timingOptionLabelOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   timingOptionPressable: {
     flex: 1,

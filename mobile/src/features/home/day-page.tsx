@@ -1,20 +1,24 @@
 import { memo, useMemo } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet } from 'react-native';
 import Animated, { Extrapolation, interpolate, useAnimatedStyle, type SharedValue } from 'react-native-reanimated';
 
+import { ThemePressable as Pressable, ThemeText as Text, ThemeView as View } from '@/components/theme-transition';
 import type { AppColors } from '@/context/theme-context';
 import type { ClassEntry } from '@/features/custom-classes/class-detail-modal';
 import { ClassCard } from '@/features/home/class-card';
 import { FrostedBackdrop } from '@/features/settings/frosted-backdrop';
-import { formatDaySummary, getLiveIndexes, parseTimeRange } from '@/features/timetable/time-utils';
+import { DAYS, formatDaySummary, parseTimeRange } from '@/features/timetable/time-utils';
+import { strings } from '@/i18n/strings';
 
 type DayPageProps = {
   index: number;
   position: number;
   screenWidth: number;
   translateX: SharedValue<number>;
+  reducedMotion: boolean;
   dayClasses: ClassEntry[];
-  isToday: boolean;
+  /** Index of the live class in `dayClasses`, or -1 when none is in progress. */
+  liveClassIndex: number;
   hasCredentials: boolean;
   colors: AppColors;
   isDark: boolean;
@@ -28,19 +32,28 @@ export const DayPage = memo(function DayPage({
   position,
   screenWidth,
   translateX,
+  reducedMotion,
   dayClasses,
+  liveClassIndex,
   colors,
   isDark,
   onPressClass,
-  isToday,
   hasCredentials,
   onLogin,
 }: DayPageProps) {
-  const summary = useMemo(() => hasCredentials ? formatDaySummary(dayClasses) : 'Timetable locked', [dayClasses, hasCredentials]);
-  const live = useMemo(() => getLiveIndexes(dayClasses, isToday), [dayClasses, isToday]);
+  const summary = useMemo(
+    () => (hasCredentials ? formatDaySummary(dayClasses) : strings.home.dayPage.summaryLocked),
+    [dayClasses, hasCredentials],
+  );
+  const dayRange = dayClasses.length > 0
+    ? strings.time.dayRange(
+        parseTimeRange(dayClasses[0].time).start12,
+        parseTimeRange(dayClasses[dayClasses.length - 1].time).end12,
+      )
+    : '';
 
   const depthStyle = useAnimatedStyle(() => {
-    if (screenWidth <= 0) return {};
+    if (reducedMotion || screenWidth <= 0) return {};
     const pos = -translateX.value / screenWidth;
     const distance = Math.abs(pos - position);
     const clamped = Math.min(1, distance);
@@ -57,12 +70,18 @@ export const DayPage = memo(function DayPage({
   return (
     <Animated.View style={[{ width: screenWidth, flex: 1 }, depthStyle]}>
       <View style={[styles.stickySummary, { backgroundColor: colors.background }]}>
-        <View style={styles.summaryRow}>
+        <View
+          style={styles.summaryRow}
+          accessible
+          accessibilityRole="summary"
+          accessibilityLabel={strings.home.dayPage.summaryA11y(DAYS[index], summary, dayRange)}>
           <Text style={[styles.summaryText, { color: colors.secondaryText }]}>{summary}</Text>
           {dayClasses.length > 0 && (
             <Text style={[styles.summaryRange, { color: colors.mutedText }]}>
-              {parseTimeRange(dayClasses[0].time).start12} –{' '}
-              {parseTimeRange(dayClasses[dayClasses.length - 1].time).end12}
+              {strings.time.dayRangeShort(
+                parseTimeRange(dayClasses[0].time).start12,
+                parseTimeRange(dayClasses[dayClasses.length - 1].time).end12,
+              )}
             </Text>
           )}
         </View>
@@ -74,13 +93,14 @@ export const DayPage = memo(function DayPage({
         bounces
         alwaysBounceVertical
         overScrollMode="always"
-        decelerationRate="fast">
+        decelerationRate="fast"
+        removeClippedSubviews>
         {dayClasses.length === 0 ? (
           !hasCredentials ? (
             <Pressable
               onPress={onLogin}
               accessibilityRole="button"
-              accessibilityLabel="Log in to view timetable"
+              accessibilityLabel={strings.home.dayPage.lockedA11y}
               style={[
                 styles.emptyState,
                 {
@@ -104,10 +124,10 @@ export const DayPage = memo(function DayPage({
                   <View style={[styles.lockShackle, { borderColor: colors.selectedPill }]} />
                   <View style={[styles.lockBody, { backgroundColor: colors.selectedPill }]} />
                 </View>
-                <Text style={[styles.emptyEyebrow, { color: colors.accentText }]}>TIMETABLE LOCKED</Text>
-                <Text style={[styles.emptyTitle, { color: colors.text }]}>Login to view timetable</Text>
+                <Text style={[styles.emptyEyebrow, { color: colors.accentText }]}>{strings.home.dayPage.lockedEyebrow}</Text>
+                <Text style={[styles.emptyTitle, { color: colors.text }]}>{strings.home.dayPage.lockedTitle}</Text>
                 <Text style={[styles.emptyText, { color: colors.emptyText }]}>
-                  Your schedule will appear here after you sign in.
+                  {strings.home.dayPage.lockedText}
                 </Text>
               </View>
             </Pressable>
@@ -140,23 +160,23 @@ export const DayPage = memo(function DayPage({
                   <View style={[styles.calendarRing, styles.calendarRingLeft, { backgroundColor: colors.selectedPill }]} />
                   <View style={[styles.calendarRing, styles.calendarRingRight, { backgroundColor: colors.selectedPill }]} />
                 </View>
-                <Text style={[styles.emptyEyebrow, { color: colors.accentText }]}>OPEN DAY</Text>
-                <Text style={[styles.emptyTitle, { color: colors.text }]}>Nothing scheduled</Text>
+                <Text style={[styles.emptyEyebrow, { color: colors.accentText }]}>{strings.home.dayPage.openDayEyebrow}</Text>
+                <Text style={[styles.emptyTitle, { color: colors.text }]}>{strings.home.dayPage.openDayTitle}</Text>
                 <Text style={[styles.emptyText, { color: colors.emptyText }]}>
-                  Enjoy the open day and recharge.
+                  {strings.home.dayPage.openDayText}
                 </Text>
               </View>
             </View>
           )
         ) : (
-          dayClasses.map((item) => (
+          dayClasses.map((item, classIndex) => (
             <ClassCard
               key={`${item.day}-${item.time}-${item.course}`}
               item={item}
               colors={colors}
               isDark={isDark}
               onPress={onPressClass}
-              isCurrent={index === live.currentIndex}
+              isCurrent={classIndex === liveClassIndex}
             />
           ))
         )}
@@ -171,8 +191,11 @@ const styles = StyleSheet.create({
   },
   summaryRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    columnGap: 10,
+    rowGap: 2,
     marginBottom: 14,
     paddingHorizontal: 14,
   },
@@ -180,11 +203,13 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
     letterSpacing: 0.2,
+    flexShrink: 1,
   },
   summaryRange: {
     fontSize: 12,
     fontWeight: '500',
     fontVariant: ['tabular-nums'],
+    flexShrink: 1,
   },
   pageContent: {
     paddingHorizontal: 18,

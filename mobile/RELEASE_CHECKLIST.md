@@ -13,8 +13,10 @@ Test this on a clean Android device before sharing the APK:
 - [ ] Test Light, Dark, and System themes.
 - [ ] Enable reminders and verify one reminder per lab session.
 - [ ] Change reminder timing to 5 and 15 minutes.
-- [ ] Add, edit, delete, export, and import a personal class.
-- [ ] Confirm a malformed or unknown-field personal-class import is rejected.
+- [ ] Add, edit, and delete a personal class.
+- [ ] Export personal classes to the calendar and confirm weekly events appear.
+- [ ] Deny calendar permission and confirm the export failure message appears.
 - [ ] Confirm the Personal badge appears on custom classes.
+- [ ] Confirm today's pill pulses only while today is selected and a class is in progress, and fades out when switching days.
 - [ ] Log out and confirm credentials, timetable, personal classes, reminders, and Kaya session cookies are cleared.
 - [ ] Test Android back navigation from every overlay.

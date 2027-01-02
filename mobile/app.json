@@ -34,7 +34,13 @@
         }
       ],
       "expo-secure-store",
-      "expo-notifications"
+      "expo-notifications",
+      [
+        "expo-calendar",
+        {
+          "calendarPermission": "Allow Konnect to add your personal classes to your calendar."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

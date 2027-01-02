@@ -1,6 +1,6 @@
 import * as Haptics from 'expo-haptics';
-import { useState } from 'react';
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { Platform, StyleSheet } from 'react-native';
 import Animated, {
   Extrapolation,
   interpolate,
@@ -9,14 +9,16 @@ import Animated, {
   withSpring,
 } from 'react-native-reanimated';
 
+import { ThemeFadeView, ThemePressable as Pressable, ThemeText as Text, ThemeView as View } from '@/components/theme-transition';
 import { type AppColors, type ThemeMode, useAppTheme } from '@/context/theme-context';
 import { FrostedBackdrop } from '@/features/settings/frosted-backdrop';
 import { useAndroidBackHandler } from '@/hooks/use-android-back-handler';
+import { strings } from '@/i18n/strings';
 
 const MODES: { value: ThemeMode; label: string }[] = [
-  { value: 'light', label: 'Light' },
-  { value: 'dark', label: 'Dark' },
-  { value: 'system', label: 'System' },
+  { value: 'light', label: strings.settings.appearance.modes.light },
+  { value: 'dark', label: strings.settings.appearance.modes.dark },
+  { value: 'system', label: strings.settings.appearance.modes.system },
 ];
 
 const DROPDOWN_ROW_HEIGHT = 54;
@@ -178,6 +180,7 @@ function DropdownOptionRow({
       <Pressable
         onPress={() => onSelect(item.value)}
         accessibilityRole="radio"
+        accessibilityLabel={item.label}
         accessibilityState={{ checked: isSelected }}
         style={({ pressed }) => [
           styles.dropdownOption,
@@ -192,6 +195,7 @@ function DropdownOptionRow({
         <View style={styles.optionLeft}>
           <ThemePreviewSwatch mode={item.value} borderColor={colors.border} />
           <Text
+            maxFontSizeMultiplier={1.3}
             style={[
               styles.optionTitle,
               {
@@ -202,7 +206,11 @@ function DropdownOptionRow({
             {item.label}
           </Text>
         </View>
-        {isSelected && <CheckBadge bg={colors.selectedPill} checkColor="#FFFFFF" />}
+        <ThemeFadeView
+          pointerEvents="none"
+          style={[styles.checkSlot, { opacity: isSelected ? 1 : 0 }]}>
+          <CheckBadge bg={colors.selectedPill} checkColor="#FFFFFF" />
+        </ThemeFadeView>
       </Pressable>
     </Animated.View>
   );
@@ -212,7 +220,7 @@ export function ThemeDropdown({ active = true }: { active?: boolean }) {
   const { mode, setMode, colors, isDark } = useAppTheme();
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const expandProgress = useSharedValue(0);
-  const currentModeLabel = MODES.find((item) => item.value === mode)?.label ?? 'System';
+  const currentModeLabel = MODES.find((item) => item.value === mode)?.label ?? strings.settings.appearance.modes.system;
 
   const closeDropdown = (haptic: boolean) => {
     if (!dropdownOpen) return;
@@ -236,10 +244,19 @@ export function ThemeDropdown({ active = true }: { active?: boolean }) {
     if (mode !== nextMode && Platform.OS !== 'web') {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     }
+    // Keep the menu open after picking a theme; it closes when the user
+    // dismisses it or leaves Settings for Home.
     setMode(nextMode);
-    setDropdownOpen(false);
-    expandProgress.value = withSpring(0, { damping: 24, stiffness: 280, mass: 0.75 });
   };
+
+  useEffect(() => {
+    if (active || !dropdownOpen) return;
+    const frame = requestAnimationFrame(() => {
+      setDropdownOpen(false);
+      expandProgress.value = withSpring(0, { damping: 24, stiffness: 280, mass: 0.75 });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [active, dropdownOpen, expandProgress]);
 
   useAndroidBackHandler(active && dropdownOpen, () => {
     closeDropdown(false);
@@ -276,6 +293,8 @@ export function ThemeDropdown({ active = true }: { active?: boolean }) {
       <Pressable
         onPress={toggleDropdown}
         accessibilityRole="button"
+        accessibilityLabel={strings.settings.appearance.themeA11y(currentModeLabel)}
+        accessibilityHint={strings.settings.appearance.themeHint}
         accessibilityState={{ expanded: dropdownOpen }}
         style={({ pressed }) => [
           styles.dropdownTrigger,
@@ -283,7 +302,7 @@ export function ThemeDropdown({ active = true }: { active?: boolean }) {
         ]}>
         <View style={styles.triggerLeft}>
           <ThemePreviewSwatch mode={mode} borderColor={colors.border} />
-          <Text style={[styles.triggerLabel, { color: colors.text }]}>Theme</Text>
+          <Text maxFontSizeMultiplier={1.3} style={[styles.triggerLabel, { color: colors.text }]}>{strings.settings.appearance.themeLabel}</Text>
         </View>
 
         <View style={styles.triggerRight}>
@@ -295,6 +314,7 @@ export function ThemeDropdown({ active = true }: { active?: boolean }) {
               },
             ]}>
             <Text
+              maxFontSizeMultiplier={1.3}
               style={[
                 styles.triggerValue,
                 { color: dropdownOpen ? colors.accentText : colors.secondaryText },
@@ -414,5 +434,14 @@ const styles = StyleSheet.create({
   optionTitle: {
     fontSize: 14.5,
     letterSpacing: -0.1,
+  },
+  checkSlot: {
+    position: 'absolute',
+    top: 0,
+    right: 12,
+    bottom: 0,
+    width: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

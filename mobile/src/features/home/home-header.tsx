@@ -1,6 +1,6 @@
 import { BlurTargetView, BlurView } from 'expo-blur';
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
-import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, useWindowDimensions } from 'react-native';
 import Animated, {
   Easing,
   interpolate,
@@ -10,14 +10,19 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 
-import type { AppColors } from '@/context/theme-context';
+import { ThemePressable as Pressable, ThemeText as Text, ThemeView as View } from '@/components/theme-transition';
+import { type AppColors, useAppTheme } from '@/context/theme-context';
+import { hasNativeBlurSupport } from '@/features/settings/blur-support';
 import type { StudentProfile } from '@/features/settings/settings-view';
 import { formatGreeting, formatLastSynced, formatTodayHeader } from '@/features/timetable/time-utils';
+import { useReducedMotionPreference } from '@/hooks/use-reduced-motion';
+import { strings } from '@/i18n/strings';
 
 /** Soft frosted-glass layer for the small sync button. */
 function SyncButtonGlass({ isDark }: { isDark: boolean }) {
   const target = useRef<ComponentRef<typeof View>>(null);
-  const supported = Platform.OS !== 'android' || Number(Platform.Version) >= 31;
+  const { reduceTransparency } = useAppTheme();
+  const supported = hasNativeBlurSupport() && !reduceTransparency;
 
   if (!supported) return null;
 
@@ -29,10 +34,10 @@ function SyncButtonGlass({ isDark }: { isDark: boolean }) {
         overlay: 'rgba(15, 17, 26, 0.18)',
       }
     : {
-        base: '#DDE6F8',
+        base: '#D5E0F7',
         highlight: '#FFFFFF',
-        accent: '#AFC2F3',
-        overlay: 'rgba(255, 255, 255, 0.26)',
+        accent: '#9EB5EC',
+        overlay: 'rgba(255, 255, 255, 0.2)',
       };
 
   return (
@@ -58,7 +63,7 @@ function SyncButtonGlass({ isDark }: { isDark: boolean }) {
         intensity={70}
         blurMethod="dimezisBlurViewSdk31Plus"
         blurTarget={target}
-        tint={isDark ? 'dark' : 'light'}
+        tint="default"
         style={StyleSheet.absoluteFill}
         pointerEvents="none"
       />
@@ -72,13 +77,26 @@ function SyncButtonGlass({ isDark }: { isDark: boolean }) {
 
 /** Smoothly expands/fades in the sync notice and collapses it again without a layout jump. */
 function SyncNotice({ message, color }: { message: string | null; color: string }) {
+  const reducedMotion = useReducedMotionPreference();
+  const { fontScale } = useWindowDimensions();
+  const clampedFontScale = Math.max(1, Math.min(fontScale, 1.3));
   const [displayed, setDisplayed] = useState<string | null>(message);
   const progress = useSharedValue(message ? 1 : 0);
 
   useEffect(() => {
     if (message) {
+      // Keep the previous notice text around while the exit animation runs.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setDisplayed(message);
-      progress.value = withTiming(1, { duration: 300, easing: Easing.out(Easing.cubic) });
+      progress.value = reducedMotion
+        ? 1
+        : withTiming(1, { duration: 300, easing: Easing.out(Easing.cubic) });
+      return;
+    }
+
+    if (reducedMotion) {
+      progress.value = 0;
+      setDisplayed(null);
       return;
     }
 
@@ -89,17 +107,25 @@ function SyncNotice({ message, color }: { message: string | null; color: string 
         if (finished) runOnJS(setDisplayed)(null);
       }
     );
-  }, [message, progress]);
+  }, [message, progress, reducedMotion]);
 
+  const expandedHeight = 14 * clampedFontScale + 5;
   const animatedStyle = useAnimatedStyle(() => ({
-    height: interpolate(progress.value, [0, 1], [0, 19]),
+    height: interpolate(progress.value, [0, 1], [0, expandedHeight]),
     opacity: progress.value,
-    transform: [{ translateY: interpolate(progress.value, [0, 1], [-4, 0]) }],
+    transform: reducedMotion ? [] : [{ translateY: interpolate(progress.value, [0, 1], [-4, 0]) }],
   }));
 
   return (
     <Animated.View style={[styles.syncNoticeSlot, animatedStyle]} pointerEvents="none">
-      {displayed && <Text style={[styles.syncSuccess, { color }]}>{displayed}</Text>}
+      {displayed && (
+        <Text
+          accessibilityLiveRegion="polite"
+          maxFontSizeMultiplier={1.3}
+          style={[styles.syncSuccess, { color }]}>
+          {displayed}
+        </Text>
+      )}
     </Animated.View>
   );
 }
@@ -107,45 +133,63 @@ function SyncNotice({ message, color }: { message: string | null; color: string 
 type HomeHeaderProps = {
   colors: AppColors;
   isDark: boolean;
+  now: Date;
   profile: StudentProfile;
   syncing: boolean;
   syncStatus: 'idle' | 'syncing' | 'offline' | 'error';
   syncNotice: string | null;
   error: string | null;
   hasCredentials: boolean;
+  needsLogin: boolean;
   onRefresh: () => void;
+  onLogin: () => void;
 };
 
 export function HomeHeader({
   colors,
   isDark,
+  now,
   profile,
   syncing,
   syncStatus,
   syncNotice,
   error,
   hasCredentials,
+  needsLogin,
   onRefresh,
+  onLogin,
 }: HomeHeaderProps) {
-  const glassSupported = Platform.OS !== 'android' || Number(Platform.Version) >= 31;
+  const { reduceTransparency } = useAppTheme();
+  const glassSupported = hasNativeBlurSupport() && !reduceTransparency;
   const glassBorder = glassSupported
     ? isDark
       ? 'rgba(255, 255, 255, 0.2)'
-      : 'rgba(255, 255, 255, 0.92)'
+      : 'rgba(91, 105, 136, 0.32)'
     : colors.border;
+  const offline = syncStatus === 'offline';
+  const authError = needsLogin && hasCredentials;
+  const warningColor = isDark ? '#FCD34D' : '#9A5B0B';
+  const dangerColor = isDark ? '#FCA5A5' : '#B42323';
+  const lastSynced = formatLastSynced(profile.last_updated);
+  const syncLabelText = offline
+    ? strings.home.header.offline(
+        profile.last_updated ? lastSynced : strings.home.header.showingSavedTimetable
+      )
+    : lastSynced;
 
   return (
     <View style={styles.header}>
       <View style={styles.headerTopRow}>
         <Text style={[styles.kicker, { color: colors.secondaryText }]}>
-          {formatTodayHeader().toUpperCase()}
+          {formatTodayHeader(now).toUpperCase()}
         </Text>
         {hasCredentials && (
           <Pressable
             onPress={onRefresh}
             disabled={syncing}
             accessibilityRole="button"
-            accessibilityLabel="Sync timetable"
+            accessibilityLabel={strings.home.header.syncButtonA11y}
+            accessibilityState={{ busy: syncing, disabled: syncing }}
             style={[
               styles.syncButton,
               {
@@ -156,27 +200,47 @@ export function HomeHeader({
             ]}>
             <SyncButtonGlass isDark={isDark} />
             <View style={styles.syncButtonContent}>
-              {syncing ? <ActivityIndicator size="small" color={colors.accentText} /> : <Text style={[styles.syncButtonText, { color: colors.accentText }]}>Sync</Text>}
+              {syncing ? <ActivityIndicator size="small" color={colors.accentText} /> : <Text maxFontSizeMultiplier={1.4} style={[styles.syncButtonText, { color: colors.accentText }]}>{strings.home.header.syncButton}</Text>}
             </View>
           </Pressable>
         )}
       </View>
       <Text
+        accessibilityRole="header"
         style={[styles.title, { color: colors.text }]}
         numberOfLines={1}
         adjustsFontSizeToFit>
-        {formatGreeting(profile.student_name)}
+        {formatGreeting(profile.student_name, now.getHours())}
       </Text>
       <View style={styles.syncRow}>
-        <Text style={[styles.syncLabel, { color: syncStatus === 'offline' ? '#C98222' : colors.mutedText }]}>
-          {syncStatus === 'offline' ? 'Offline · showing saved timetable' : formatLastSynced(profile.last_updated)}
+        <Text style={[styles.syncLabel, { color: offline ? warningColor : colors.mutedText }]}>
+          {syncLabelText}
         </Text>
       </View>
       <SyncNotice message={syncNotice} color={colors.accentText} />
-      {!!error && syncStatus !== 'offline' && <Text style={[styles.syncError, { color: '#C98222' }]} numberOfLines={2}>{error}</Text>}
-      {syncStatus === 'offline' && hasCredentials && (
-        <Pressable onPress={onRefresh} disabled={syncing} style={[styles.retryButton, { borderColor: colors.border }]} accessibilityLabel="Retry timetable sync">
-          <Text style={[styles.retryButtonText, { color: colors.accentText }]}>Retry sync</Text>
+      {!!error && !offline && !authError && (
+        <Text accessibilityLiveRegion="polite" style={[styles.syncError, { color: dangerColor }]}>
+          {error}
+        </Text>
+      )}
+      {authError && (
+        <View style={styles.authErrorRow}>
+          <Text accessibilityLiveRegion="polite" style={[styles.syncError, styles.authErrorText, { color: dangerColor }]}>
+            {strings.home.header.sessionExpired}
+          </Text>
+          <Pressable
+            onPress={onLogin}
+            containerStyle={styles.retryButtonSlot}
+            style={[styles.retryButton, { borderColor: colors.border }]}
+            accessibilityRole="button"
+            accessibilityLabel={strings.home.header.signInAgain}>
+            <Text style={[styles.retryButtonText, { color: colors.accentText }]}>{strings.home.header.signInAgain}</Text>
+          </Pressable>
+        </View>
+      )}
+      {offline && hasCredentials && (
+        <Pressable onPress={onRefresh} disabled={syncing} containerStyle={styles.retryButtonSlot} style={[styles.retryButton, { borderColor: colors.border }]} accessibilityRole="button" accessibilityLabel={strings.home.header.retrySyncA11y} accessibilityState={{ busy: syncing, disabled: syncing }}>
+          <Text style={[styles.retryButtonText, { color: colors.accentText }]}>{syncing ? strings.common.syncing : strings.home.header.retrySync}</Text>
         </Pressable>
       )}
     </View>
@@ -231,6 +295,9 @@ const styles = StyleSheet.create({
   syncNoticeSlot: { overflow: 'hidden' },
   syncSuccess: { fontSize: 11, fontWeight: '700', lineHeight: 14, marginTop: 5 },
   syncError: { fontSize: 11, lineHeight: 15, marginTop: 6, maxWidth: '92%' },
-  retryButton: { alignSelf: 'flex-start', borderRadius: 9, borderWidth: 1, marginTop: 7, paddingHorizontal: 10, paddingVertical: 6 },
+  authErrorRow: { alignItems: 'flex-start', gap: 0 },
+  authErrorText: { marginTop: 6 },
+  retryButtonSlot: { alignSelf: 'flex-start' },
+  retryButton: { borderRadius: 9, borderWidth: 1, marginTop: 7, paddingHorizontal: 10, paddingVertical: 6 },
   retryButtonText: { fontSize: 11, fontWeight: '800' },
 });

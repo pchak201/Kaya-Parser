@@ -1,12 +1,17 @@
 import { BlurTargetView, BlurView } from 'expo-blur';
 import { useRef, type ComponentRef } from 'react';
-import { Platform, StyleSheet, View } from 'react-native';
+import { StyleSheet } from 'react-native';
+
+import { ThemeView as View } from '@/components/theme-transition';
+import { useAppTheme } from '@/context/theme-context';
+import { hasNativeBlurSupport } from '@/features/settings/blur-support';
 
 /**
  * Subtle neutral frosted-glass layer for settings cards. Render it as the first
  * (absolutely positioned) child of a card with `overflow: 'hidden'` and a
  * `colors.card` fallback background. Falls back to that solid background on
- * Android versions without native blur support.
+ * Android versions without native blur support, when Reduce Motion is on, or
+ * when "Reduce transparency" is enabled in Settings.
  */
 export function FrostedBackdrop({
   isDark,
@@ -16,7 +21,8 @@ export function FrostedBackdrop({
   intensity?: number;
 }) {
   const target = useRef<ComponentRef<typeof View>>(null);
-  const supported = Platform.OS !== 'android' || Number(Platform.Version) >= 31;
+  const { reduceTransparency } = useAppTheme();
+  const supported = hasNativeBlurSupport() && !reduceTransparency;
 
   if (!supported) return null;
 
@@ -26,7 +32,7 @@ export function FrostedBackdrop({
         <View
           style={[
             StyleSheet.absoluteFill,
-            { backgroundColor: isDark ? '#171923' : '#F8F9FD' },
+            { backgroundColor: isDark ? '#171923' : '#ECF1FB' },
           ]}
         />
         <View
@@ -35,7 +41,7 @@ export function FrostedBackdrop({
             {
               top: -120,
               left: -80,
-              backgroundColor: isDark ? '#1E2230' : '#FFFFFF',
+              backgroundColor: isDark ? '#1E2230' : '#F9FBFF',
             },
           ]}
         />
@@ -45,7 +51,7 @@ export function FrostedBackdrop({
             {
               bottom: -150,
               right: -90,
-              backgroundColor: isDark ? '#12141C' : '#EDEFF7',
+              backgroundColor: isDark ? '#12141C' : '#D7E1F3',
             },
           ]}
         />
@@ -54,7 +60,9 @@ export function FrostedBackdrop({
         intensity={intensity}
         blurMethod="dimezisBlurViewSdk31Plus"
         blurTarget={target}
-        tint={isDark ? 'dark' : 'light'}
+        // A fixed tint avoids an abrupt native blur-tint jump during theme
+        // transitions; the animated overlay below carries the theme change.
+        tint="default"
         style={StyleSheet.absoluteFill}
         pointerEvents="none"
       />
@@ -62,7 +70,7 @@ export function FrostedBackdrop({
         pointerEvents="none"
         style={[
           StyleSheet.absoluteFill,
-          { backgroundColor: isDark ? 'rgba(23, 25, 35, 0.22)' : 'rgba(255, 255, 255, 0.2)' },
+          { backgroundColor: isDark ? 'rgba(18, 20, 29, 0.34)' : 'rgba(255, 255, 255, 0.31)' },
         ]}
       />
     </>

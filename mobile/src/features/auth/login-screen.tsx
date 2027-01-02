@@ -1,40 +1,69 @@
-import { useEffect, useState, type ComponentRef, type RefObject } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useEffect, useRef, useState, type ComponentRef, type RefObject } from 'react';
+import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { BlurView } from 'expo-blur';
-import Animated, { Easing, runOnJS, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import Animated, { Easing, ReduceMotion, runOnJS, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
 import { useAppTheme } from '@/context/theme-context';
+import { hasNativeBlurSupport } from '@/features/settings/blur-support';
 import { useTimetable } from '@/features/timetable/timetable-context';
 import { useAndroidBackHandler } from '@/hooks/use-android-back-handler';
+import { useReducedMotionPreference } from '@/hooks/use-reduced-motion';
+import { strings } from '@/i18n/strings';
 
 export function LoginScreen({ visible, onClose, blurTarget }: { visible: boolean; onClose: () => void; blurTarget?: RefObject<ComponentRef<typeof View> | null> }) {
-  const { colors, isDark } = useAppTheme();
+  const { colors, isDark, reduceTransparency } = useAppTheme();
+  const blurEnabled = hasNativeBlurSupport() && !reduceTransparency;
+  const reducedMotion = useReducedMotionPreference();
+  const reduceMotionMode = reducedMotion ? ReduceMotion.Always : ReduceMotion.System;
   const { login, syncing } = useTimetable();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [mounted, setMounted] = useState(visible);
+  const passwordInputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const progress = useSharedValue(visible ? 1 : 0);
 
   const handleLogin = async () => {
+    if (syncing) return;
     setError(null);
     try { await login(username, password); }
-    catch (loginError) { setError(loginError instanceof Error ? loginError.message : 'Login failed.'); }
+    catch (loginError) { setError(loginError instanceof Error ? loginError.message : strings.login.failed); }
+  };
+
+  const handleUsernameChange = (value: string) => {
+    setUsername(value);
+    if (error) setError(null);
+  };
+
+  const handlePasswordChange = (value: string) => {
+    setPassword(value);
+    if (error) setError(null);
   };
 
   useEffect(() => {
     if (visible) {
+      // Keep the login sheet mounted while its exit animation runs.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setMounted(true);
       progress.value = 0;
       requestAnimationFrame(() => {
-        progress.value = withTiming(1, { duration: 320, easing: Easing.bezier(0.22, 1, 0.36, 1) });
+        progress.value = withTiming(1, {
+          duration: 320,
+          easing: Easing.bezier(0.22, 1, 0.36, 1),
+          reduceMotion: reduceMotionMode,
+        });
       });
     } else if (mounted) {
-      progress.value = withTiming(0, { duration: 240, easing: Easing.bezier(0.4, 0, 1, 1) }, (finished) => {
+      progress.value = withTiming(0, {
+        duration: 240,
+        easing: Easing.bezier(0.4, 0, 1, 1),
+        reduceMotion: reduceMotionMode,
+      }, (finished) => {
         if (finished) runOnJS(setMounted)(false);
       });
     }
-  }, [visible, mounted, progress]);
+  }, [visible, mounted, progress, reduceMotionMode]);
 
   const overlayStyle = useAnimatedStyle(() => ({ opacity: progress.value }));
   const cardStyle = useAnimatedStyle(() => ({
@@ -53,31 +82,107 @@ export function LoginScreen({ visible, onClose, blurTarget }: { visible: boolean
   if (!mounted) return null;
 
   return (
-    <Animated.View style={styles.modalRoot}>
+    <Animated.View accessibilityViewIsModal style={styles.modalRoot}>
       <Animated.View style={[StyleSheet.absoluteFill, overlayStyle]}>
-        <BlurView intensity={50} blurMethod="dimezisBlurViewSdk31Plus" blurTarget={blurTarget} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
-        <View style={[styles.modalTint, { backgroundColor: isDark ? 'rgba(0, 0, 0, 0.34)' : 'rgba(255, 255, 255, 0.28)' }]} />
+        {blurEnabled && (
+          <BlurView intensity={50} blurMethod="dimezisBlurViewSdk31Plus" blurTarget={blurTarget} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+        )}
+        <View
+          style={[
+            styles.modalTint,
+            {
+              backgroundColor: blurEnabled
+                ? isDark
+                  ? 'rgba(0, 0, 0, 0.34)'
+                  : 'rgba(255, 255, 255, 0.28)'
+                : isDark
+                  ? 'rgba(0, 0, 0, 0.72)'
+                  : 'rgba(233, 238, 247, 0.82)',
+            },
+          ]}
+        />
       </Animated.View>
-      <Pressable style={styles.modalDismiss} onPress={onClose} accessibilityLabel="Close login" />
-      <View style={styles.modalCenter} pointerEvents="box-none">
+      <Pressable
+        style={styles.modalDismiss}
+        onPress={onClose}
+        accessibilityRole="button"
+        accessibilityLabel={strings.login.closeA11y}
+      />
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        style={styles.modalCenter}
+        pointerEvents="box-none">
         <Animated.View style={[styles.screen, { backgroundColor: colors.background, borderColor: colors.border }, cardStyle]}>
-          <View style={styles.content}>
-            <Text style={[styles.kicker, { color: colors.selectedPill }]}>KONNECT</Text>
-            <Text style={[styles.subtitle, { color: colors.secondaryText }]}>Sign in to Kaya to view your timetable.</Text>
+          <ScrollView
+            contentContainerStyle={styles.content}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+            bounces={false}>
+            <Text style={[styles.kicker, { color: colors.selectedPill }]}>{strings.login.kicker}</Text>
+            <Text style={[styles.subtitle, { color: colors.secondaryText }]}>{strings.login.subtitle}</Text>
             <View style={styles.form}>
-              <Text style={[styles.label, { color: colors.secondaryText }]}>Username</Text>
-              <TextInput value={username} onChangeText={setUsername} autoCapitalize="none" autoCorrect={false} placeholder="Kaya username" placeholderTextColor={colors.mutedText} style={[styles.input, { color: colors.text, borderColor: colors.border }]} />
-              <Text style={[styles.label, { color: colors.secondaryText }]}>Password</Text>
-              <TextInput value={password} onChangeText={setPassword} secureTextEntry placeholder="Kaya password" placeholderTextColor={colors.mutedText} style={[styles.input, { color: colors.text, borderColor: colors.border }]} />
-              {!!error && <Text style={styles.error}>{error}</Text>}
-              <Pressable onPress={handleLogin} disabled={syncing} style={[styles.button, { backgroundColor: colors.selectedPill, opacity: syncing ? 0.7 : 1 }]}>
-                {syncing ? <ActivityIndicator color="#ffffff" /> : <Text style={styles.buttonText}>Log in and sync</Text>}
+              <Text style={[styles.label, { color: colors.secondaryText }]}>{strings.login.usernameLabel}</Text>
+              <TextInput
+                accessibilityLabel={strings.login.usernameA11y}
+                value={username}
+                onChangeText={handleUsernameChange}
+                autoCapitalize="none"
+                autoCorrect={false}
+                autoComplete="username"
+                textContentType="username"
+                returnKeyType="next"
+                submitBehavior="submit"
+                onSubmitEditing={() => passwordInputRef.current?.focus()}
+                placeholder={strings.login.usernamePlaceholder}
+                placeholderTextColor={colors.mutedText}
+                style={[styles.input, { color: colors.text, borderColor: colors.border }]}
+              />
+              <Text style={[styles.label, { color: colors.secondaryText }]}>{strings.login.passwordLabel}</Text>
+              <View style={styles.passwordWrap}>
+                <TextInput
+                  ref={passwordInputRef}
+                  accessibilityLabel={strings.login.passwordA11y}
+                  value={password}
+                  onChangeText={handlePasswordChange}
+                  secureTextEntry={!showPassword}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  autoComplete="current-password"
+                  textContentType="password"
+                  returnKeyType="done"
+                  submitBehavior="blurAndSubmit"
+                  onSubmitEditing={handleLogin}
+                  placeholder={strings.login.passwordPlaceholder}
+                  placeholderTextColor={colors.mutedText}
+                  style={[styles.input, styles.passwordInput, { color: colors.text, borderColor: colors.border }]}
+                />
+                <Pressable
+                  onPress={() => setShowPassword((current) => !current)}
+                  accessibilityRole="button"
+                  accessibilityLabel={showPassword ? strings.login.hidePasswordA11y : strings.login.showPasswordA11y}
+                  accessibilityState={{ selected: showPassword }}
+                  hitSlop={8}
+                  style={styles.passwordToggle}>
+                  <Text style={[styles.passwordToggleText, { color: colors.secondaryText }]}>
+                    {showPassword ? strings.login.hidePassword : strings.login.showPassword}
+                  </Text>
+                </Pressable>
+              </View>
+              {!!error && <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[styles.error, { color: isDark ? '#FCA5A5' : '#B42323' }]}>{error}</Text>}
+              <Pressable
+                onPress={handleLogin}
+                disabled={syncing}
+                accessibilityRole="button"
+                accessibilityLabel={strings.login.submitA11y}
+                accessibilityState={{ busy: syncing, disabled: syncing }}
+                style={[styles.button, { backgroundColor: colors.selectedPill, opacity: syncing ? 0.7 : 1 }]}>
+                {syncing ? <ActivityIndicator color="#ffffff" /> : <Text style={styles.buttonText}>{strings.login.submit}</Text>}
               </Pressable>
-              <Text style={[styles.note, { color: colors.mutedText }]}>Your password is stored securely on this device.</Text>
+              <Text style={[styles.note, { color: colors.mutedText }]}>{strings.login.note}</Text>
             </View>
-          </View>
+          </ScrollView>
         </Animated.View>
-      </View>
+      </KeyboardAvoidingView>
     </Animated.View>
   );
 }
@@ -94,7 +199,11 @@ const styles = StyleSheet.create({
   form: { marginTop: 18 },
   label: { fontSize: 12, fontWeight: '700', marginBottom: 7, marginTop: 6 },
   input: { borderRadius: 11, borderWidth: 1, fontSize: 16, paddingHorizontal: 13, paddingVertical: 12 },
-  error: { color: '#d14343', fontSize: 13, marginTop: 12 },
+  passwordWrap: { position: 'relative', justifyContent: 'center' },
+  passwordInput: { paddingRight: 68 },
+  passwordToggle: { position: 'absolute', right: 6, top: 0, bottom: 0, justifyContent: 'center', paddingHorizontal: 8 },
+  passwordToggleText: { fontSize: 12.5, fontWeight: '800' },
+  error: { fontSize: 13, lineHeight: 18, marginTop: 12 },
   button: { alignItems: 'center', borderRadius: 12, marginTop: 18, minHeight: 48, justifyContent: 'center' },
   buttonText: { color: '#ffffff', fontSize: 15, fontWeight: '800' },
   note: { fontSize: 12, marginTop: 14, textAlign: 'center' },

@@ -1,7 +1,8 @@
 import { memo } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet } from 'react-native';
 import Animated, { useAnimatedStyle, type SharedValue } from 'react-native-reanimated';
 
+import { ThemeText as Text, ThemeView as View } from '@/components/theme-transition';
 import type { AppColors } from '@/context/theme-context';
 import { DAYS } from '@/features/timetable/time-utils';
 
@@ -42,14 +43,14 @@ export const DayPillLabel = memo(function DayPillLabel({
   return (
     <View style={styles.pillLabelSlot}>
       <Animated.View style={[styles.pillContentLayer, inactiveOpacityStyle]}>
-        <Text style={[styles.dayPillText, { color: colors.pillText }]}>{label}</Text>
+        <Text maxFontSizeMultiplier={1.2} numberOfLines={1} style={[styles.dayPillText, { color: colors.pillText }]}>{label}</Text>
         {isToday && (
           <View style={[styles.todayDot, { backgroundColor: colors.selectedPill }]} />
         )}
       </Animated.View>
 
       <Animated.View style={[styles.pillContentLayer, activeOpacityStyle]}>
-        <Text style={[styles.dayPillText, { color: '#FFFFFF' }]}>{label}</Text>
+        <Text maxFontSizeMultiplier={1.2} numberOfLines={1} style={[styles.dayPillText, { color: '#FFFFFF' }]}>{label}</Text>
         {isToday && (
           <View style={[styles.todayDot, { backgroundColor: 'rgba(255,255,255,0.92)' }]} />
         )}

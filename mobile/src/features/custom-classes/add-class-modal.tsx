@@ -1,16 +1,19 @@
 import * as Haptics from 'expo-haptics';
 import { BlurView } from 'expo-blur';
-import React, { useEffect, useMemo, useRef, useState, type ComponentRef, type RefObject } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, type StyleProp, type TextInputProps, type ViewStyle, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type RefObject } from 'react';
+import { Alert, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, type StyleProp, type TextInputProps, type ViewStyle, View } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import Animated, { Easing, Extrapolation, interpolate, interpolateColor, runOnJS, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue } from 'react-native-reanimated';
+import Animated, { Easing, Extrapolation, interpolate, interpolateColor, ReduceMotion, runOnJS, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue } from 'react-native-reanimated';
 
 import { AppColors, useAppTheme } from '@/context/theme-context';
+import { hasNativeBlurSupport } from '@/features/settings/blur-support';
 import { CustomClassInput, TimetableClass, useTimetable } from '@/features/timetable/timetable-context';
 import { useAndroidBackHandler } from '@/hooks/use-android-back-handler';
+import { useReducedMotionPreference } from '@/hooks/use-reduced-motion';
+import { strings } from '@/i18n/strings';
 
-const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const DAYS: readonly string[] = strings.days.names;
 const SHEET_TRAVEL = 460;
 const DAY_CHIP_WIDTH = 54;
 const DAY_CHIP_HEIGHT = 36;
@@ -18,21 +21,38 @@ const DAY_GAP = 7;
 const DAY_CHIP_STEP = DAY_CHIP_WIDTH + DAY_GAP;
 const MERIDIEM_OPTION_HEIGHT = 22;
 type Meridiem = 'AM' | 'PM';
+type FormSnapshot = {
+  day: string;
+  courseName: string;
+  courseCode: string;
+  startTime: string;
+  endTime: string;
+  startMeridiem: Meridiem;
+  endMeridiem: Meridiem;
+  room: string;
+  campus: string;
+  faculty: string;
+};
 
 function DayLabel({ label, index, progress, colors }: { label: string; index: number; progress: SharedValue<number>; colors: AppColors }) {
   const textStyle = useAnimatedStyle(() => {
     const active = Math.max(0, Math.min(1, 1 - Math.abs(progress.value - index)));
     return { color: interpolateColor(active, [0, 1], [colors.secondaryText, '#FFFFFF']) };
   });
-  return <Animated.Text style={[styles.dayText, textStyle]}>{label}</Animated.Text>;
+  return <Animated.Text maxFontSizeMultiplier={1.2} numberOfLines={1} style={[styles.dayText, textStyle]}>{label}</Animated.Text>;
 }
 
 function MeridiemToggle({ value, onChange, colors }: { value: Meridiem; onChange: (value: Meridiem) => void; colors: AppColors }) {
+  const reducedMotion = useReducedMotionPreference();
   const progress = useSharedValue(value === 'PM' ? 1 : 0);
 
   useEffect(() => {
-    progress.value = withTiming(value === 'PM' ? 1 : 0, { duration: 220, easing: Easing.out(Easing.cubic) });
-  }, [value, progress]);
+    progress.value = withTiming(value === 'PM' ? 1 : 0, {
+      duration: 220,
+      easing: Easing.out(Easing.cubic),
+      reduceMotion: reducedMotion ? ReduceMotion.Always : ReduceMotion.System,
+    });
+  }, [value, progress, reducedMotion]);
 
   const indicatorStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: interpolate(progress.value, [0, 1], [0, MERIDIEM_OPTION_HEIGHT]) }],
@@ -47,11 +67,11 @@ function MeridiemToggle({ value, onChange, colors }: { value: Meridiem; onChange
   return (
     <View style={[styles.meridiem, { backgroundColor: colors.surfaceMuted }]}>
       <Animated.View pointerEvents="none" style={[styles.meridiemIndicator, { backgroundColor: colors.selectedPill }, indicatorStyle]} />
-      <Pressable onPress={() => onChange('AM')} style={styles.meridiemOption} accessibilityRole="button" accessibilityState={{ selected: value === 'AM' }}>
-        <Animated.Text style={[styles.meridiemText, amTextStyle]}>AM</Animated.Text>
+      <Pressable onPress={() => onChange('AM')} style={styles.meridiemOption} accessibilityRole="button" accessibilityLabel={strings.addClass.meridiem.am} accessibilityState={{ selected: value === 'AM' }}>
+        <Animated.Text maxFontSizeMultiplier={1.2} numberOfLines={1} style={[styles.meridiemText, amTextStyle]}>{strings.addClass.meridiem.am}</Animated.Text>
       </Pressable>
-      <Pressable onPress={() => onChange('PM')} style={styles.meridiemOption} accessibilityRole="button" accessibilityState={{ selected: value === 'PM' }}>
-        <Animated.Text style={[styles.meridiemText, pmTextStyle]}>PM</Animated.Text>
+      <Pressable onPress={() => onChange('PM')} style={styles.meridiemOption} accessibilityRole="button" accessibilityLabel={strings.addClass.meridiem.pm} accessibilityState={{ selected: value === 'PM' }}>
+        <Animated.Text maxFontSizeMultiplier={1.2} numberOfLines={1} style={[styles.meridiemText, pmTextStyle]}>{strings.addClass.meridiem.pm}</Animated.Text>
       </Pressable>
     </View>
   );
@@ -109,10 +129,13 @@ type Props = {
 type ErrorField = 'courseName' | 'startTime' | 'endTime' | 'room' | 'conflict' | '';
 
 export function AddClassModal({ visible, onClose, editingClass = null, blurTarget }: Props) {
-  const { colors, isDark } = useAppTheme();
+  const { colors, isDark, reduceTransparency } = useAppTheme();
+  const blurEnabled = hasNativeBlurSupport() && !reduceTransparency;
+  const reducedMotion = useReducedMotionPreference();
+  const reduceMotionMode = reducedMotion ? ReduceMotion.Always : ReduceMotion.System;
   const { classes, addCustomClass, updateCustomClass } = useTimetable();
   const [mounted, setMounted] = useState(visible);
-  const [day, setDay] = useState(DAYS[new Date().getDay()]);
+  const [day, setDay] = useState<string>(DAYS[new Date().getDay()]);
   const [courseName, setCourseName] = useState('');
   const [courseCode, setCourseCode] = useState('');
   const [startTime, setStartTime] = useState('');
@@ -124,17 +147,57 @@ export function AddClassModal({ visible, onClose, editingClass = null, blurTarge
   const [faculty, setFaculty] = useState('');
   const [error, setError] = useState('');
   const [errorField, setErrorField] = useState<ErrorField>('');
+  const [initialForm, setInitialForm] = useState<FormSnapshot | null>(null);
   const progress = useSharedValue(0);
   const dragY = useSharedValue(0);
   const sheetHeight = useSharedValue(560);
   const scrollAtTop = useSharedValue(true);
   const closing = useSharedValue(false);
+  const dirtyShared = useSharedValue(false);
   const dayIndex = Math.max(0, DAYS.indexOf(day));
   const dayProgress = useSharedValue(dayIndex);
 
+  const isDirty = useMemo(() => {
+    if (!initialForm || !visible) return false;
+    return (
+      day !== initialForm.day ||
+      courseName !== initialForm.courseName ||
+      courseCode !== initialForm.courseCode ||
+      startTime !== initialForm.startTime ||
+      endTime !== initialForm.endTime ||
+      startMeridiem !== initialForm.startMeridiem ||
+      endMeridiem !== initialForm.endMeridiem ||
+      room !== initialForm.room ||
+      campus !== initialForm.campus ||
+      faculty !== initialForm.faculty
+    );
+  }, [
+    visible,
+    initialForm,
+    day,
+    courseName,
+    courseCode,
+    startTime,
+    endTime,
+    startMeridiem,
+    endMeridiem,
+    room,
+    campus,
+    faculty,
+  ]);
+
   useEffect(() => {
-    dayProgress.value = withSpring(dayIndex, { damping: 24, stiffness: 240, mass: 0.8 });
-  }, [dayIndex, dayProgress]);
+    dirtyShared.value = isDirty;
+  }, [dirtyShared, isDirty]);
+
+  useEffect(() => {
+    dayProgress.value = withSpring(dayIndex, {
+      damping: 24,
+      stiffness: 240,
+      mass: 0.8,
+      reduceMotion: reduceMotionMode,
+    });
+  }, [dayIndex, dayProgress, reduceMotionMode]);
 
   const dayIndicatorStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: dayProgress.value * DAY_CHIP_STEP }],
@@ -142,10 +205,38 @@ export function AddClassModal({ visible, onClose, editingClass = null, blurTarge
 
   const nativeScrollGesture = useMemo(() => Gesture.Native(), []);
 
+  const showDiscardAlert = useCallback(() => {
+    Alert.alert(
+      strings.addClass.discardTitle,
+      strings.addClass.discardMessage,
+      [
+        { text: strings.addClass.keepEditing, style: 'cancel' },
+        {
+          text: strings.addClass.discard,
+          style: 'destructive',
+          onPress: () => onClose(),
+        },
+      ]
+    );
+  }, [onClose]);
+
+  const requestClose = useCallback(() => {
+    if (isDirty) {
+      showDiscardAlert();
+      return;
+    }
+    onClose();
+  }, [isDirty, onClose, showDiscardAlert]);
+
   const dragGesture = useMemo(() => {
     const springBack = () => {
       'worklet';
-      dragY.value = withSpring(0, { damping: 24, stiffness: 230, mass: 0.85 });
+      dragY.value = withSpring(0, {
+        damping: 24,
+        stiffness: 230,
+        mass: 0.85,
+        reduceMotion: reduceMotionMode,
+      });
     };
 
     return Gesture.Pan()
@@ -161,7 +252,16 @@ export function AddClassModal({ visible, onClose, editingClass = null, blurTarge
         const dragged = dragY.value;
         const closeThreshold = Math.max(220, sheetHeight.value * 0.5);
         const target = sheetHeight.value + 60;
-        if (dragged > closeThreshold) {
+        const pastThreshold = dragged > closeThreshold;
+        const fastFlick = event.velocityY > 1100 && dragged > 10;
+
+        if ((pastThreshold || fastFlick) && dirtyShared.value) {
+          springBack();
+          runOnJS(showDiscardAlert)();
+          return;
+        }
+
+        if (pastThreshold) {
           // Slow drag past the threshold: ease the rest of the way down.
           closing.value = true;
           const remaining = Math.max(0, target - dragged);
@@ -169,18 +269,26 @@ export function AddClassModal({ visible, onClose, editingClass = null, blurTarge
           runOnJS(triggerDismissHaptic)();
           dragY.value = withTiming(
             target,
-            { duration, easing: Easing.bezier(0.32, 0, 0.22, 1) },
+            {
+              duration,
+              easing: Easing.bezier(0.32, 0, 0.22, 1),
+              reduceMotion: reduceMotionMode,
+            },
             (finished) => {
               if (finished) runOnJS(onClose)();
             }
           );
-        } else if (event.velocityY > 1100 && dragged > 10) {
+        } else if (fastFlick) {
           // Fast downward flick: keep moving immediately on release, then
           // accelerate through the middle and finish quickly.
           closing.value = true;
           dragY.value = withTiming(
             target,
-            { duration: 300, easing: Easing.bezier(0.22, 0.12, 0.88, 0.6) },
+            {
+              duration: 300,
+              easing: Easing.bezier(0.22, 0.12, 0.88, 0.6),
+              reduceMotion: reduceMotionMode,
+            },
             (finished) => {
               if (finished) runOnJS(onClose)();
             }
@@ -195,7 +303,7 @@ export function AddClassModal({ visible, onClose, editingClass = null, blurTarge
           springBack();
         }
       });
-  }, [closing, dragY, nativeScrollGesture, onClose, scrollAtTop, sheetHeight]);
+  }, [closing, dirtyShared, dragY, nativeScrollGesture, onClose, reduceMotionMode, scrollAtTop, sheetHeight, showDiscardAlert]);
 
   const scrollHandler = useAnimatedScrollHandler({
     onScroll: (event) => {
@@ -205,38 +313,84 @@ export function AddClassModal({ visible, onClose, editingClass = null, blurTarge
 
   useEffect(() => {
     if (!visible) return;
+    // Keep the sheet mounted while its exit animation runs.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setMounted(true);
+    let next: FormSnapshot;
     if (editingClass) {
       const [storedStart, storedEnd] = inputTime(editingClass);
       const start = from24Hour(storedStart);
       const end = from24Hour(storedEnd);
       const [campusPart, ...roomParts] = editingClass.room.split('-');
-      setDay(editingClass.day); setCourseName(editingClass.course_name); setCourseCode(editingClass.course === 'CUSTOM' ? '' : editingClass.course);
-      setStartTime(start.time); setStartMeridiem(start.meridiem); setEndTime(end.time); setEndMeridiem(end.meridiem);
-      setCampus(/^C\d+$/i.test(campusPart) ? campusPart : ''); setRoom(roomParts.length ? roomParts.join('-') : editingClass.room);
-      setFaculty(editingClass.faculty === 'Personal class' ? '' : editingClass.faculty);
+      next = {
+        day: editingClass.day,
+        courseName: editingClass.course_name,
+        courseCode: editingClass.course === strings.personalClass.defaultCourse ? '' : editingClass.course,
+        startTime: start.time,
+        endTime: end.time,
+        startMeridiem: start.meridiem,
+        endMeridiem: end.meridiem,
+        room: roomParts.length ? roomParts.join('-') : editingClass.room,
+        campus: /^C\d+$/i.test(campusPart) ? campusPart : '',
+        faculty: editingClass.faculty === strings.personalClass.defaultFaculty ? '' : editingClass.faculty,
+      };
     } else {
-      setDay(DAYS[new Date().getDay()]); setCourseName(''); setCourseCode(''); setStartTime(''); setEndTime('');
-      setStartMeridiem('AM'); setEndMeridiem('AM'); setRoom(''); setCampus(''); setFaculty('');
+      next = {
+        day: DAYS[new Date().getDay()],
+        courseName: '',
+        courseCode: '',
+        startTime: '',
+        endTime: '',
+        startMeridiem: 'AM',
+        endMeridiem: 'AM',
+        room: '',
+        campus: '',
+        faculty: '',
+      };
     }
-    setError(''); setErrorField('');
+    setInitialForm(next);
+    setDay(next.day);
+    setCourseName(next.courseName);
+    setCourseCode(next.courseCode);
+    setStartTime(next.startTime);
+    setStartMeridiem(next.startMeridiem);
+    setEndTime(next.endTime);
+    setEndMeridiem(next.endMeridiem);
+    setRoom(next.room);
+    setCampus(next.campus);
+    setFaculty(next.faculty);
+    setError('');
+    setErrorField('');
+    dirtyShared.value = false;
     dragY.value = 0;
     scrollAtTop.value = true;
     closing.value = false;
     progress.value = 0;
     requestAnimationFrame(() => {
-      progress.value = withTiming(1, { duration: 460, easing: Easing.bezier(0.16, 1, 0.3, 1) });
+      progress.value = withTiming(1, {
+        duration: 460,
+        easing: Easing.bezier(0.16, 1, 0.3, 1),
+        reduceMotion: reduceMotionMode,
+      });
     });
-  }, [visible, editingClass, progress]);
+  }, [visible, editingClass, progress, dirtyShared, closing, dragY, reduceMotionMode, scrollAtTop]);
 
   useEffect(() => {
     if (!visible && mounted) {
-      progress.value = withTiming(0, { duration: 320, easing: Easing.bezier(0.32, 0, 0.67, 0) }, (finished) => { if (finished) runOnJS(setMounted)(false); });
+      progress.value = withTiming(
+        0,
+        {
+          duration: 320,
+          easing: Easing.bezier(0.32, 0, 0.67, 0),
+          reduceMotion: reduceMotionMode,
+        },
+        (finished) => { if (finished) runOnJS(setMounted)(false); }
+      );
     }
-  }, [visible, mounted, progress]);
+  }, [visible, mounted, progress, reduceMotionMode]);
 
   useAndroidBackHandler(mounted, () => {
-    if (visible && !closing.value) onClose();
+    if (visible && !closing.value) requestClose();
     return true;
   });
 
@@ -267,19 +421,19 @@ export function AddClassModal({ visible, onClose, editingClass = null, blurTarge
     setError(''); setErrorField('');
     const start = to24Hour(startTime, startMeridiem);
     const end = to24Hour(endTime, endMeridiem);
-    if (!courseName.trim()) return fail('courseName', 'Course name is required.');
-    if (!start) return fail('startTime', 'Enter a valid start time, such as 3:30.');
-    if (!end) return fail('endTime', 'Enter a valid end time, such as 5.');
-    if (!room.trim()) return fail('room', 'Classroom is required.');
+    if (!courseName.trim()) return fail('courseName', strings.addClass.errors.courseNameRequired);
+    if (!start) return fail('startTime', strings.addClass.errors.startTimeInvalid);
+    if (!end) return fail('endTime', strings.addClass.errors.endTimeInvalid);
+    if (!room.trim()) return fail('room', strings.addClass.errors.roomRequired);
     const startMinutes = minutes(start); const endMinutes = minutes(end);
-    if (endMinutes <= startMinutes) return fail('endTime', 'End time must be later than start time.');
+    if (endMinutes <= startMinutes) return fail('endTime', strings.addClass.errors.endBeforeStart);
 
     const conflict = classes.find((item) => {
       if (item.day !== day || item.custom_id === editingClass?.custom_id) return false;
       const [existingStart, existingEnd] = inputTime(item).map(minutes);
       return existingStart >= 0 && existingEnd >= 0 && startMinutes < existingEnd && endMinutes > existingStart;
     });
-    if (conflict) return fail('conflict', `This conflicts with ${conflict.course_name} (${conflict.time.split('|')[1]?.trim()}).`);
+    if (conflict) return fail('conflict', strings.addClass.errors.conflict(conflict.course_name, conflict.time.split('|')[1]?.trim() ?? conflict.time));
 
     const input: CustomClassInput = { day, startTime: start, endTime: end, room, campus, faculty, courseName, courseCode };
     if (editingClass) {
@@ -287,6 +441,8 @@ export function AddClassModal({ visible, onClose, editingClass = null, blurTarge
       await updateCustomClass(editId, input);
     }
     else await addCustomClass(input);
+    setInitialForm(null);
+    dirtyShared.value = false;
     onClose();
   };
 
@@ -295,46 +451,70 @@ export function AddClassModal({ visible, onClose, editingClass = null, blurTarge
   return (
       <GestureHandlerRootView style={styles.modalRoot}>
         <Animated.View pointerEvents="none" style={[styles.modalBackdrop, backdropStyle]}>
-          <BlurView
-            intensity={15}
-            tint={isDark ? 'dark' : 'light'}
-            blurMethod="dimezisBlurViewSdk31Plus"
-            blurTarget={blurTarget}
-            style={StyleSheet.absoluteFill}
+          {blurEnabled && (
+            <BlurView
+              intensity={15}
+              tint={isDark ? 'dark' : 'light'}
+              blurMethod="dimezisBlurViewSdk31Plus"
+              blurTarget={blurTarget}
+              style={StyleSheet.absoluteFill}
+            />
+          )}
+          <View
+            style={[
+              StyleSheet.absoluteFill,
+              {
+                backgroundColor: blurEnabled
+                  ? 'rgba(0, 0, 0, 0.28)'
+                  : isDark
+                    ? 'rgba(0, 0, 0, 0.58)'
+                    : 'rgba(15, 23, 42, 0.34)',
+              },
+            ]}
           />
-          <View style={[StyleSheet.absoluteFill, styles.modalTint]} />
         </Animated.View>
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close add class" />
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          onPress={requestClose}
+          accessibilityRole="button"
+          accessibilityLabel={strings.addClass.closeA11y}
+        />
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           style={styles.keyboardWrap}
           pointerEvents="box-none">
         <GestureDetector gesture={dragGesture}>
         <Animated.View
+          accessibilityViewIsModal
           onLayout={(event) => { sheetHeight.value = event.nativeEvent.layout.height; }}
           style={[styles.sheet, { backgroundColor: colors.background, borderColor: colors.border }, panelStyle]}>
-          <View style={[styles.handle, { backgroundColor: colors.mutedText }]} />
+          <View style={styles.handleArea}>
+            <View style={[styles.handle, { backgroundColor: colors.mutedText }]} />
+            <Text style={[styles.dismissHint, { color: colors.mutedText }]}>{strings.addClass.swipeHint}</Text>
+          </View>
           <SafeAreaView edges={['bottom']} style={styles.overlay}>
           <GestureDetector gesture={nativeScrollGesture}>
           <Animated.ScrollView
+            style={styles.scrollArea}
             contentContainerStyle={styles.container}
             keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
             onScroll={scrollHandler}
             scrollEventThrottle={16}
             bounces={false}
             showsVerticalScrollIndicator={false}>
-            <View style={styles.header}><View><Text style={[styles.kicker, { color: colors.secondaryText }]}>PERSONAL ENTRY</Text><Text style={[styles.title, { color: colors.text }]}>{editingClass ? 'Edit class' : 'Add a class'}</Text><Text style={[styles.subtitle, { color: colors.mutedText }]}>Add classes not in Kaya Portal</Text></View><Pressable onPress={onClose} style={[styles.close, { backgroundColor: colors.surfaceMuted }]}><Text style={[styles.closeText, { color: colors.text }]}>×</Text></Pressable></View>
-            <Text style={[styles.label, { color: colors.secondaryText }]}>DAY</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+            <View style={styles.header}><View><Text style={[styles.kicker, { color: colors.secondaryText }]}>{strings.addClass.kicker}</Text><Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>{editingClass ? strings.addClass.editTitle : strings.addClass.addTitle}</Text><Text style={[styles.subtitle, { color: colors.mutedText }]}>{strings.addClass.subtitle}</Text></View></View>
+            <Text style={[styles.label, { color: colors.secondaryText }]}>{strings.addClass.dayLabel}</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityRole="radiogroup" accessibilityLabel={strings.addClass.dayA11y}>
               <View style={styles.daysTrack}>
                 {DAYS.map((item) => (
                   <Pressable
                     key={item}
                     onPress={() => setDay(item)}
                     style={[styles.day, { backgroundColor: colors.surfaceMuted }]}
-                    accessibilityRole="button"
+                    accessibilityRole="radio"
                     accessibilityLabel={item}
-                    accessibilityState={{ selected: day === item }}
+                    accessibilityState={{ checked: day === item }}
                   />
                 ))}
                 <Animated.View
@@ -344,25 +524,33 @@ export function AddClassModal({ visible, onClose, editingClass = null, blurTarge
                 <View pointerEvents="none" style={styles.dayLabelsRow}>
                   {DAYS.map((item, index) => (
                     <View key={item} style={styles.dayLabelSlot}>
-                      <DayLabel label={item.slice(0, 3)} index={index} progress={dayProgress} colors={colors} />
+                      <DayLabel label={strings.days.short[index]} index={index} progress={dayProgress} colors={colors} />
                     </View>
                   ))}
                 </View>
               </View>
             </ScrollView>
-            <Field label="Course name *" value={courseName} onChangeText={setCourseName} placeholder="e.g. Operating Systems" colors={colors} error={errorField === 'courseName'} />
-            <Field label="Course shortcut" value={courseCode} onChangeText={setCourseCode} placeholder="Optional, e.g. OS" colors={colors} />
+            <Field label={strings.addClass.courseNameLabel} value={courseName} onChangeText={setCourseName} placeholder={strings.addClass.courseNamePlaceholder} colors={colors} error={errorField === 'courseName'} />
+            <Field label={strings.addClass.courseShortcutLabel} value={courseCode} onChangeText={setCourseCode} placeholder={strings.addClass.courseShortcutPlaceholder} colors={colors} />
             <View style={styles.row}>
-              <TimeField label="Start time *" value={startTime} onChangeText={setStartTime} placeholder="8" meridiem={startMeridiem} setMeridiem={(value) => { setStartMeridiem(value); setEndMeridiem(value); }} colors={colors} error={errorField === 'startTime' || errorField === 'conflict'} />
-              <TimeField label="End time *" value={endTime} onChangeText={setEndTime} placeholder="9" meridiem={endMeridiem} setMeridiem={(value) => { setEndMeridiem(value); }} colors={colors} error={errorField === 'endTime' || errorField === 'conflict'} />
+              <TimeField label={strings.addClass.startTimeLabel} value={startTime} onChangeText={setStartTime} placeholder={strings.addClass.startTimePlaceholder} meridiem={startMeridiem} setMeridiem={(value) => { setStartMeridiem(value); setEndMeridiem(value); }} colors={colors} error={errorField === 'startTime' || errorField === 'conflict'} />
+              <TimeField label={strings.addClass.endTimeLabel} value={endTime} onChangeText={setEndTime} placeholder={strings.addClass.endTimePlaceholder} meridiem={endMeridiem} setMeridiem={(value) => { setEndMeridiem(value); }} colors={colors} error={errorField === 'endTime' || errorField === 'conflict'} />
             </View>
-            <Field label="Classroom *" value={room} onChangeText={setRoom} placeholder="e.g. A006" colors={colors} error={errorField === 'room'} />
-            <Field label="Campus" value={campus} onChangeText={setCampus} placeholder="Optional" colors={colors} />
-            <Field label="Faculty name" value={faculty} onChangeText={setFaculty} placeholder="Optional" colors={colors} />
-            {!!error && <Text style={styles.error}>{error}</Text>}
-            <Pressable onPress={save} style={[styles.save, { backgroundColor: colors.selectedPill }]}><Text style={styles.saveText}>{editingClass ? 'Save changes' : 'Add class'}</Text></Pressable>
+            <Field label={strings.addClass.classroomLabel} value={room} onChangeText={setRoom} placeholder={strings.addClass.classroomPlaceholder} colors={colors} error={errorField === 'room'} />
+            <Field label={strings.addClass.campusLabel} value={campus} onChangeText={setCampus} placeholder={strings.addClass.campusPlaceholder} colors={colors} />
+            <Field label={strings.addClass.facultyLabel} value={faculty} onChangeText={setFaculty} placeholder={strings.addClass.facultyPlaceholder} colors={colors} />
+            {!!error && <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>{error}</Text>}
           </Animated.ScrollView>
           </GestureDetector>
+          <View style={[styles.footer, { backgroundColor: colors.background, borderTopColor: colors.border }]}>
+            <Pressable
+              onPress={save}
+              accessibilityRole="button"
+              accessibilityLabel={editingClass ? strings.addClass.saveChangesA11y : strings.addClass.addClassA11y}
+              style={[styles.save, { backgroundColor: colors.selectedPill }]}>
+              <Text style={styles.saveText}>{editingClass ? strings.addClass.saveChanges : strings.addClass.addClass}</Text>
+            </Pressable>
+          </View>
           </SafeAreaView>
         </Animated.View>
         </GestureDetector>
@@ -378,26 +566,38 @@ function DraggableInput({
   ...props
 }: TextInputProps & { containerStyle?: StyleProp<ViewStyle> }) {
   const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const focusInput = () => {
+    const input = inputRef.current;
+    if (!input) return;
+    // Dismissing the keyboard (back button, drag-to-dismiss, etc.) can leave
+    // this input focused. focus() is then a no-op and does not reopen the
+    // keyboard, so blur first and focus again on the next frame.
+    if (!Keyboard.isVisible()) {
+      input.blur();
+      requestAnimationFrame(() => inputRef.current?.focus());
+      return;
+    }
+    input.focus();
+  };
   return (
     <View style={[styles.inputWrap, containerStyle]}>
       <TextInput ref={inputRef} placeholder={placeholder} accessibilityLabel={accessibilityLabel} {...props} />
       {/* Transparent hit layer: drags go to the sheet pan, taps focus the input. */}
       <Pressable
         style={StyleSheet.absoluteFill}
-        onPress={() => inputRef.current?.focus()}
-        accessibilityRole="text"
-        accessibilityLabel={accessibilityLabel ?? placeholder}
+        onPress={focusInput}
+        accessible={false}
       />
     </View>
   );
 }
 
 function TimeField({ label, value, onChangeText, placeholder, meridiem, setMeridiem, colors, error }: { label: string; value: string; onChangeText: (value: string) => void; placeholder: string; meridiem: Meridiem; setMeridiem: (value: Meridiem) => void; colors: AppColors; error?: boolean }) {
-  return <View style={styles.timeField}><Text style={[styles.label, { color: error ? '#d14343' : colors.secondaryText }]}>{label}</Text><View style={styles.timeRow}><DraggableInput containerStyle={styles.timeInput} value={value} onChangeText={onChangeText} placeholder={placeholder} placeholderTextColor={colors.mutedText} keyboardType="numbers-and-punctuation" style={[styles.input, { color: colors.text, borderColor: error ? '#d14343' : colors.border, backgroundColor: colors.card }, error && styles.inputError]} /><MeridiemToggle value={meridiem} onChange={setMeridiem} colors={colors} /></View></View>;
+  return <View style={styles.timeField}><Text style={[styles.label, { color: error ? '#d14343' : colors.secondaryText }]}>{label}</Text><View style={styles.timeRow}><DraggableInput accessibilityLabel={label.replace(' *', '')} containerStyle={styles.timeInput} value={value} onChangeText={onChangeText} placeholder={placeholder} placeholderTextColor={colors.mutedText} keyboardType="numbers-and-punctuation" style={[styles.input, { color: colors.text, borderColor: error ? '#d14343' : colors.border, backgroundColor: colors.card }, error && styles.inputError]} /><MeridiemToggle value={meridiem} onChange={setMeridiem} colors={colors} /></View></View>;
 }
 
 function Field({ label, value, onChangeText, placeholder, colors, half = false, error = false }: { label: string; value: string; onChangeText: (value: string) => void; placeholder: string; colors: AppColors; half?: boolean; error?: boolean }) {
-  return <View style={[styles.field, half && styles.half]}><Text style={[styles.label, { color: error ? '#d14343' : colors.secondaryText }]}>{label}</Text><DraggableInput value={value} onChangeText={onChangeText} placeholder={placeholder} placeholderTextColor={colors.mutedText} autoCapitalize="words" style={[styles.input, { color: colors.text, borderColor: error ? '#d14343' : colors.border, backgroundColor: colors.card }, error && styles.inputError]} /></View>;
+  return <View style={[styles.field, half && styles.half]}><Text style={[styles.label, { color: error ? '#d14343' : colors.secondaryText }]}>{label}</Text><DraggableInput accessibilityLabel={label.replace(' *', '')} value={value} onChangeText={onChangeText} placeholder={placeholder} placeholderTextColor={colors.mutedText} autoCapitalize="words" style={[styles.input, { color: colors.text, borderColor: error ? '#d14343' : colors.border, backgroundColor: colors.card }, error && styles.inputError]} /></View>;
 }
 
 const styles = StyleSheet.create({
@@ -412,7 +612,6 @@ const styles = StyleSheet.create({
     elevation: 40,
   },
   modalBackdrop: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, opacity: 0 },
-  modalTint: { backgroundColor: 'rgba(0, 0, 0, 0.28)' },
   keyboardWrap: { flex: 1, justifyContent: 'flex-end' },
   sheet: {
     maxHeight: '92%',
@@ -431,14 +630,23 @@ const styles = StyleSheet.create({
   inputWrap: {
     position: 'relative',
   },
+  handleArea: {
+    alignItems: 'center',
+    paddingTop: 10,
+    paddingBottom: 4,
+  },
   handle: {
-    alignSelf: 'center',
     width: 40,
     height: 4,
     borderRadius: 2,
     opacity: 0.35,
-    marginTop: 10,
-    marginBottom: 2,
   },
-  overlay: { flexShrink: 1 }, container: { paddingHorizontal: 20, paddingTop: 14, paddingBottom: 28 }, header: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between', marginBottom: 24 }, kicker: { fontSize: 11, fontWeight: '800', letterSpacing: 1.4 }, title: { fontSize: 28, fontWeight: '800', marginTop: 4 }, subtitle: { fontSize: 13, marginTop: 5 }, close: { alignItems: 'center', borderRadius: 18, height: 36, justifyContent: 'center', width: 36 }, closeText: { fontSize: 26, lineHeight: 28 }, label: { fontSize: 11, fontWeight: '800', letterSpacing: 0.8, marginBottom: 7, marginTop: 13 }, daysTrack: { flexDirection: 'row', gap: DAY_GAP, position: 'relative' }, day: { width: DAY_CHIP_WIDTH, height: DAY_CHIP_HEIGHT, borderRadius: 12 }, dayIndicator: { position: 'absolute', top: 0, left: 0, width: DAY_CHIP_WIDTH, height: DAY_CHIP_HEIGHT, borderRadius: 12, zIndex: 1 }, dayLabelsRow: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, flexDirection: 'row', gap: DAY_GAP, zIndex: 2 }, dayLabelSlot: { width: DAY_CHIP_WIDTH, height: DAY_CHIP_HEIGHT, alignItems: 'center', justifyContent: 'center' }, dayText: { fontSize: 12, fontWeight: '800' }, row: { flexDirection: 'row', gap: 12 }, timeField: { flex: 1 }, field: { flex: 1 }, half: { flex: 1 }, timeRow: { alignItems: 'center', flexDirection: 'row', gap: 6 }, input: { borderRadius: 11, borderWidth: 1, fontSize: 15, paddingHorizontal: 12, paddingVertical: 11 }, timeInput: { flex: 1, minWidth: 0 }, inputError: { shadowColor: '#d14343', shadowOpacity: 0.35, shadowRadius: 8, elevation: 4 }, meridiem: { borderRadius: 10, padding: 2, position: 'relative' }, meridiemIndicator: { position: 'absolute', top: 2, left: 2, right: 2, height: MERIDIEM_OPTION_HEIGHT, borderRadius: 8 }, meridiemOption: { height: MERIDIEM_OPTION_HEIGHT, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 7, zIndex: 1 }, meridiemText: { fontSize: 10, fontWeight: '800' }, error: { color: '#d14343', fontSize: 13, marginTop: 16 }, save: { alignItems: 'center', borderRadius: 12, marginTop: 20, minHeight: 50, justifyContent: 'center' }, saveText: { color: '#fff', fontSize: 15, fontWeight: '800' },
+  dismissHint: {
+    fontSize: 10,
+    fontWeight: '600',
+    letterSpacing: 0.2,
+    marginTop: 5,
+    opacity: 0.85,
+  },
+  overlay: { flexShrink: 1 }, scrollArea: { flexShrink: 1 }, container: { paddingHorizontal: 20, paddingTop: 14, paddingBottom: 20 }, footer: { borderTopWidth: StyleSheet.hairlineWidth, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 12 }, header: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between', marginBottom: 24 }, kicker: { fontSize: 11, fontWeight: '800', letterSpacing: 1.4 }, title: { fontSize: 28, fontWeight: '800', marginTop: 4 }, subtitle: { fontSize: 13, marginTop: 5 }, label: { fontSize: 11, fontWeight: '800', letterSpacing: 0.8, marginBottom: 7, marginTop: 13 }, daysTrack: { flexDirection: 'row', gap: DAY_GAP, position: 'relative' }, day: { width: DAY_CHIP_WIDTH, height: DAY_CHIP_HEIGHT, borderRadius: 12 }, dayIndicator: { position: 'absolute', top: 0, left: 0, width: DAY_CHIP_WIDTH, height: DAY_CHIP_HEIGHT, borderRadius: 12, zIndex: 1 }, dayLabelsRow: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, flexDirection: 'row', gap: DAY_GAP, zIndex: 2 }, dayLabelSlot: { width: DAY_CHIP_WIDTH, height: DAY_CHIP_HEIGHT, alignItems: 'center', justifyContent: 'center' }, dayText: { fontSize: 12, fontWeight: '800' }, row: { flexDirection: 'row', gap: 12 }, timeField: { flex: 1 }, field: { flex: 1 }, half: { flex: 1 }, timeRow: { alignItems: 'center', flexDirection: 'row', gap: 6 }, input: { borderRadius: 11, borderWidth: 1, fontSize: 15, paddingHorizontal: 12, paddingVertical: 11 }, timeInput: { flex: 1, minWidth: 0 }, inputError: { shadowColor: '#d14343', shadowOpacity: 0.35, shadowRadius: 8, elevation: 4 }, meridiem: { borderRadius: 10, padding: 2, position: 'relative' }, meridiemIndicator: { position: 'absolute', top: 2, left: 2, right: 2, height: MERIDIEM_OPTION_HEIGHT, borderRadius: 8 }, meridiemOption: { height: MERIDIEM_OPTION_HEIGHT, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 7, zIndex: 1 }, meridiemText: { fontSize: 10, fontWeight: '800' }, error: { color: '#d14343', fontSize: 13, marginTop: 16 }, save: { alignItems: 'center', borderRadius: 12, minHeight: 50, justifyContent: 'center' }, saveText: { color: '#fff', fontSize: 15, fontWeight: '800' },
 });

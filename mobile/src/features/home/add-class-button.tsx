@@ -1,11 +1,15 @@
 import * as Haptics from 'expo-haptics';
 import { BlurView } from 'expo-blur';
 import { useEffect, useRef, type ComponentRef, type RefObject } from 'react';
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, Text, type View as RNView } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 
-import type { AppColors } from '@/context/theme-context';
+import { ThemePressable as Pressable, ThemeView as View } from '@/components/theme-transition';
+import { type AppColors, useAppTheme } from '@/context/theme-context';
 import { DOCK_HEIGHT, HORIZONTAL_PADDING } from '@/features/home/home-constants';
+import { hasNativeBlurSupport } from '@/features/settings/blur-support';
+import { useReducedMotionPreference } from '@/hooks/use-reduced-motion';
+import { strings } from '@/i18n/strings';
 
 export function AddClassButton({
   onPress,
@@ -16,20 +20,23 @@ export function AddClassButton({
   onPress: () => void;
   colors: AppColors;
   isDark: boolean;
-  blurTarget: RefObject<ComponentRef<typeof View> | null>;
+  blurTarget: RefObject<ComponentRef<typeof RNView> | null>;
 }) {
-  const blurSupported = Platform.OS !== 'android' || Number(Platform.Version) >= 31;
+  const { reduceTransparency } = useAppTheme();
+  const blurSupported = hasNativeBlurSupport() && !reduceTransparency;
+  const reducedMotion = useReducedMotionPreference();
   const scale = useSharedValue(1);
   const tooltipProgress = useSharedValue(0);
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const pressStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: scale.value }],
-  }));
+  const pressStyle = useAnimatedStyle(() => {
+    if (reducedMotion) return {};
+    return { transform: [{ scale: scale.value }] };
+  });
 
   const tooltipStyle = useAnimatedStyle(() => ({
     opacity: tooltipProgress.value,
-    transform: [{ translateY: (1 - tooltipProgress.value) * 6 }],
+    transform: reducedMotion ? [] : [{ translateY: (1 - tooltipProgress.value) * 6 }],
   }));
 
   const clearHideTimer = () => {
@@ -41,7 +48,7 @@ export function AddClassButton({
 
   const hideTooltip = () => {
     clearHideTimer();
-    tooltipProgress.value = withTiming(0, { duration: 160 });
+    tooltipProgress.value = reducedMotion ? 0 : withTiming(0, { duration: 160 });
   };
 
   const handleLongPress = () => {
@@ -49,9 +56,9 @@ export function AddClassButton({
       Haptics.selectionAsync().catch(() => {});
     }
     clearHideTimer();
-    tooltipProgress.value = withTiming(1, { duration: 180 });
+    tooltipProgress.value = reducedMotion ? 1 : withTiming(1, { duration: 180 });
     hideTimer.current = setTimeout(() => {
-      tooltipProgress.value = withTiming(0, { duration: 160 });
+      tooltipProgress.value = reducedMotion ? 0 : withTiming(0, { duration: 160 });
       hideTimer.current = null;
     }, 2600);
   };
@@ -84,15 +91,17 @@ export function AddClassButton({
           onPressIn={handlePressIn}
           onPressOut={handlePressOut}
           accessibilityRole="button"
-          accessibilityLabel="Add personal class"
-          accessibilityHint="Long press for more information"
+          accessibilityLabel={strings.home.addClassButton.a11yLabel}
+          accessibilityHint={strings.home.addClassButton.a11yHint}
           hitSlop={8}
           style={[
             styles.addClassButton,
             {
               backgroundColor: blurSupported ? 'transparent' : colors.selectedPill,
               borderColor: blurSupported
-                ? 'rgba(255, 255, 255, 0.28)'
+                ? isDark
+                  ? 'rgba(255, 255, 255, 0.28)'
+                  : 'rgba(255, 255, 255, 0.48)'
                 : colors.selectedPill,
               borderWidth: blurSupported ? 1 : 0,
             },
@@ -103,7 +112,7 @@ export function AddClassButton({
               intensity={42}
               blurMethod="dimezisBlurViewSdk31Plus"
               blurTarget={blurTarget}
-              tint={isDark ? 'dark' : 'light'}
+              tint="default"
               style={[StyleSheet.absoluteFill, styles.addClassGlass]}
               pointerEvents="none"
             />
@@ -130,7 +139,7 @@ export function AddClassButton({
       </Animated.View>
 
       <Animated.View pointerEvents="none" style={[styles.tooltip, tooltipStyle]}>
-        <Text style={styles.tooltipText}>Add classes not in Kaya Portal</Text>
+        <Text style={styles.tooltipText}>{strings.home.addClassButton.tooltip}</Text>
       </Animated.View>
     </View>
   );

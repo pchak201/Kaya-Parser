@@ -1,18 +1,19 @@
-import { createContext, useContext, useMemo, useState } from 'react';
-import { useColorScheme } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useEffect } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useColorScheme } from 'react-native';
+
+import { useReducedMotionPreference } from '@/hooks/use-reduced-motion';
 
 export type ThemeMode = 'light' | 'dark' | 'system';
 
 export const lightPalette = {
-  background: '#F5F6FA',
+  background: '#F1F3F9',
   card: '#FFFFFF',
-  surfaceMuted: '#ECEEF5',
-  border: '#E4E7F0',
+  surfaceMuted: '#E6EAF3',
+  border: '#CCD4E4',
   text: '#141625',
-  secondaryText: '#666B82',
-  mutedText: '#8E93A8',
+  secondaryText: '#585E76',
+  mutedText: '#7E849B',
   pill: '#EAECEF',
   pillText: '#555A70',
   selectedPill: '#4F46E5',
@@ -60,27 +61,93 @@ type ThemeContextValue = {
   setMode: (mode: ThemeMode) => void;
   isDark: boolean;
   colors: AppColors;
+  reducedMotion: boolean;
+  reduceTransparencyPreference: boolean;
+  setReduceTransparencyPreference: (enabled: boolean) => void;
+  /** Effective flag: user preference or system Reduce Motion. */
+  reduceTransparency: boolean;
 };
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 const THEME_KEY = 'kaya.theme.mode';
+const REDUCE_TRANSPARENCY_KEY = 'kaya.theme.reduceTransparency';
+
+function resolveIsDark(themeMode: ThemeMode, scheme: string | null | undefined) {
+  return themeMode === 'dark' || (themeMode === 'system' && scheme === 'dark');
+}
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const systemScheme = useColorScheme();
+  const reducedMotion = useReducedMotionPreference();
   const [mode, setModeState] = useState<ThemeMode>('system');
-  const setMode = (nextMode: ThemeMode) => {
-    setModeState(nextMode);
-    AsyncStorage.setItem(THEME_KEY, nextMode).catch(() => {});
-  };
-  useEffect(() => {
-    AsyncStorage.getItem(THEME_KEY).then((saved) => {
-      if (saved === 'light' || saved === 'dark' || saved === 'system') setModeState(saved);
-    }).catch(() => {});
-  }, []);
-  const isDark = mode === 'dark' || (mode === 'system' && systemScheme === 'dark');
-  const colors = isDark ? darkPalette : lightPalette;
+  const modeRef = useRef<ThemeMode>('system');
+  const [reduceTransparencyPreference, setReduceTransparencyState] = useState(false);
+  const reduceTransparencyRef = useRef(false);
+  const [isLoaded, setIsLoaded] = useState(false);
 
-  const value = useMemo(() => ({ mode, setMode, isDark, colors }), [mode, isDark, colors]);
+  // Read the saved theme before mounting children so the app never flashes the
+  // default 'system' theme before snapping to the user's saved preference.
+  // The native splash screen covers this async read on cold launch.
+  useEffect(() => {
+    AsyncStorage.multiGet([THEME_KEY, REDUCE_TRANSPARENCY_KEY]).then((entries) => {
+      const savedMode = entries[0]?.[1];
+      if (savedMode === 'light' || savedMode === 'dark' || savedMode === 'system') {
+        modeRef.current = savedMode;
+        setModeState(savedMode);
+      }
+      const savedTransparency = entries[1]?.[1];
+      if (savedTransparency === 'true') {
+        reduceTransparencyRef.current = true;
+        setReduceTransparencyState(true);
+      }
+      setIsLoaded(true);
+    }).catch(() => {
+      setIsLoaded(true);
+    });
+  }, []);
+
+  const setMode = (nextMode: ThemeMode) => {
+    AsyncStorage.setItem(THEME_KEY, nextMode).catch(() => {});
+    if (nextMode === modeRef.current) return;
+    modeRef.current = nextMode;
+    setModeState(nextMode);
+  };
+
+  const setReduceTransparencyPreference = (enabled: boolean) => {
+    AsyncStorage.setItem(REDUCE_TRANSPARENCY_KEY, String(enabled)).catch(() => {});
+    if (enabled === reduceTransparencyRef.current) return;
+    reduceTransparencyRef.current = enabled;
+    setReduceTransparencyState(enabled);
+  };
+
+  const isDark = resolveIsDark(mode, systemScheme);
+  const colors = isDark ? darkPalette : lightPalette;
+  const reduceTransparency = reduceTransparencyPreference || reducedMotion;
+
+  const value = useMemo(
+    () => ({
+      mode,
+      setMode,
+      isDark,
+      colors,
+      reducedMotion,
+      reduceTransparencyPreference,
+      setReduceTransparencyPreference,
+      reduceTransparency,
+    }),
+    [
+      mode,
+      isDark,
+      colors,
+      reducedMotion,
+      reduceTransparencyPreference,
+      reduceTransparency,
+    ]
+  );
+
+  // Don't render children until the saved theme is read from storage.
+  // This prevents a flash of the default 'system' theme on cold launch.
+  if (!isLoaded) return null;
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }

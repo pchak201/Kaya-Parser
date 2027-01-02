@@ -2,7 +2,6 @@ import { Easing } from 'react-native-reanimated';
 
 export const HORIZONTAL_PADDING = 18;
 export const PILL_GAP = 6;
-export const TAB_SPRING = { damping: 24, stiffness: 300, mass: 0.75 };
 export const DOCK_PADDING = 5;
 export const DOCK_TAB_WIDTH = 108;
 export const DOCK_TAB_HEIGHT = 52;

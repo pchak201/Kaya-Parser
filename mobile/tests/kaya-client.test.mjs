@@ -45,14 +45,13 @@ const DASHBOARD_HTML = `
     data-type="TH"
     data-support-staff-json="[]">
   </button>
-  <script>var holidays = [{"date":"2027-01-01","name":"New Year"}];</script>
 `;
 
 function mockResponse({ html = '', url = LOGIN_URL, ok = true } = {}) {
   return { ok, url, text: async () => html };
 }
 
-test('parseDashboard extracts profile, classes, staff and holidays', () => {
+test('parseDashboard extracts profile, classes and staff', () => {
   const data = parseDashboard(DASHBOARD_HTML);
 
   assert.equal(data.student_name, 'Ada Lovelace');
@@ -64,7 +63,6 @@ test('parseDashboard extracts profile, classes, staff and holidays', () => {
   assert.equal(data.year, '2027');
   assert.equal(data.term, 'Spring');
   assert.equal(data.timetable_published, '14 Dec, 12:44 PM');
-  assert.deepEqual(data.holidays, [{ date: '2027-01-01', name: 'New Year' }]);
 
   assert.equal(data.classes.length, 2);
   // Classes are sorted by time string, so 08:00 comes before 09:00.

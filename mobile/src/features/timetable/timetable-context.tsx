@@ -1,12 +1,19 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
+import {
+  AndroidAudioContentType,
+  AndroidAudioUsage,
+  AndroidImportance,
+  AndroidNotificationPriority,
+} from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
 import { AppState, AppStateStatus, Networking, Platform } from 'react-native';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
-import { parseCustomClassesJson } from '@/features/timetable/custom-classes';
 import { KayaSyncError, syncKaya } from '@/features/timetable/kaya-client';
+import { getReminderNotifications } from '@/features/timetable/reminder-utils';
 import type { TimetableClass, TimetableData } from '@/features/timetable/types';
+import { strings } from '@/i18n/strings';
 
 export type { TimetableClass, TimetableData } from '@/features/timetable/types';
 
@@ -21,6 +28,7 @@ type TimetableContextValue = {
   loginVisible: boolean;
   remindersEnabled: boolean;
   reminderMinutes: 5 | 10 | 15;
+  notificationPermissionDenied: boolean;
   syncNotice: string | null;
   login: (username: string, password: string) => Promise<void>;
   showLogin: () => void;
@@ -34,8 +42,6 @@ type TimetableContextValue = {
   logout: () => Promise<void>;
   setRemindersEnabled: (enabled: boolean) => Promise<void>;
   setReminderMinutes: (minutes: 5 | 10 | 15) => Promise<void>;
-  exportCustomClasses: () => string;
-  importCustomClasses: (json: string) => Promise<void>;
 };
 
 const DATA_KEY = 'kaya.timetable.data';
@@ -66,7 +72,6 @@ const emptyData: TimetableData = {
   year: '',
   term: '',
   timetable_published: '',
-  holidays: [],
   classes: [],
 };
 
@@ -80,13 +85,19 @@ function classIdentity(item: TimetableClass) {
   return `${item.day}|${item.time}|${item.room}|${item.course_name}`;
 }
 
+const REMINDER_CHANNEL_ID = 'class-reminders';
+const REMINDER_VIBRATION_PATTERN = [0, 250, 200, 250];
+
 if (Platform.OS !== 'web') {
   Notifications.setNotificationHandler({
     handleNotification: async () => ({
       shouldShowBanner: true,
       shouldShowList: true,
-      shouldPlaySound: false,
+      // Let the OS decide whether to play the default sound, vibrate, or stay
+      // silent based on the device's sound/vibrate/silent mode.
+      shouldPlaySound: true,
       shouldSetBadge: false,
+      priority: AndroidNotificationPriority.HIGH,
     }),
   });
 }
@@ -94,8 +105,37 @@ if (Platform.OS !== 'web') {
 let notificationPermissionGranted = false;
 let requestedNotificationPermission = false;
 
+async function ensureReminderChannel() {
+  if (Platform.OS !== 'android') return;
+  try {
+    await Notifications.setNotificationChannelAsync(REMINDER_CHANNEL_ID, {
+      name: strings.reminders.channelName,
+      description: strings.reminders.channelDescription,
+      importance: AndroidImportance.HIGH,
+      // `sound` is omitted so the channel uses the system default notification
+      // sound, paired with explicit audio attributes required by Android.
+      audioAttributes: {
+        usage: AndroidAudioUsage.NOTIFICATION,
+        contentType: AndroidAudioContentType.SONIFICATION,
+        flags: {
+          enforceAudibility: false,
+          requestHardwareAudioVideoSynchronization: false,
+        },
+      },
+      vibrationPattern: REMINDER_VIBRATION_PATTERN,
+      enableVibrate: true,
+      showBadge: false,
+    });
+  } catch {
+    // Keep reminders working with the system fallback channel if a device
+    // rejects custom channel setup.
+  }
+}
+
 async function ensureNotificationPermission() {
   if (Platform.OS === 'web') return false;
+  // Android 13+ only shows the permission prompt after a channel exists.
+  await ensureReminderChannel();
   if (notificationPermissionGranted) return true;
 
   const current = await Notifications.getPermissionsAsync();
@@ -134,55 +174,6 @@ function clearNetworkCookies() {
   });
 }
 
-function getStartTime(time: string) {
-  const range = time.split('|')[1]?.trim() ?? time;
-  return range.split('-')[0]?.trim() ?? '00:00';
-}
-
-function dayNumber(day: string) {
-  return ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].indexOf(day) + 1;
-}
-
-function reminderTrigger(day: string, startTime: string, leadMinutes: number) {
-  const [hour, minute] = startTime.split(':').map(Number);
-  const startMinutes = hour * 60 + minute;
-  const reminderMinutes = startMinutes - leadMinutes;
-  const weekday = dayNumber(day);
-  const normalized = reminderMinutes < 0 ? reminderMinutes + 24 * 60 : reminderMinutes;
-  return {
-    weekday: reminderMinutes < 0 ? (weekday === 1 ? 7 : weekday - 1) : weekday,
-    hour: Math.floor(normalized / 60),
-    minute: normalized % 60,
-  };
-}
-
-function getReminderClasses(data: TimetableData['classes']) {
-  const sorted = [...data].sort((a, b) => {
-    const dayDiff = dayNumber(a.day) - dayNumber(b.day);
-    if (dayDiff !== 0) return dayDiff;
-    return getStartTime(a.time).localeCompare(getStartTime(b.time));
-  });
-  const reminders: TimetableData['classes'] = [];
-
-  for (const item of sorted) {
-    const previous = reminders[reminders.length - 1];
-    const previousRange = previous?.time.split('|')[1]?.trim().split('-').map((part) => part.trim());
-    const currentStart = getStartTime(item.time);
-    const sameLabSession = previous &&
-      item.type === 'LAB' &&
-      previous.type === 'LAB' &&
-      previous.day === item.day &&
-      previous.course === item.course &&
-      previous.room === item.room &&
-      previous.faculty === item.faculty &&
-      previousRange?.[1] === currentStart;
-
-    if (!sameLabSession) reminders.push(item);
-  }
-
-  return reminders;
-}
-
 async function scheduleReminders(data: TimetableData, leadMinutes: 5 | 10 | 15) {
   if (Platform.OS === 'web') return false;
   const granted = await ensureNotificationPermission();
@@ -190,18 +181,21 @@ async function scheduleReminders(data: TimetableData, leadMinutes: 5 | 10 | 15) 
 
   await Notifications.cancelAllScheduledNotificationsAsync();
 
-  for (const item of getReminderClasses(data.classes)) {
-    const trigger = reminderTrigger(item.day, getStartTime(item.time), leadMinutes);
-    if (!Number.isFinite(trigger.hour) || !Number.isFinite(trigger.minute)) continue;
-
+  for (const reminder of getReminderNotifications(data.classes, leadMinutes)) {
     await Notifications.scheduleNotificationAsync({
       content: {
-        title: `Upcoming: ${item.course}`,
-        body: `${item.course_name} starts in ${leadMinutes} minutes · ${item.room}`,
+        title: reminder.title,
+        body: reminder.body,
+        sound: 'default',
+        vibrate: REMINDER_VIBRATION_PATTERN,
+        priority: AndroidNotificationPriority.HIGH,
       },
       trigger: {
         type: Notifications.SchedulableTriggerInputTypes.WEEKLY,
-        ...trigger,
+        channelId: REMINDER_CHANNEL_ID,
+        weekday: reminder.weekday,
+        hour: reminder.hour,
+        minute: reminder.minute,
       },
     });
   }
@@ -221,6 +215,7 @@ export function TimetableProvider({ children }: { children: React.ReactNode }) {
   const [loginVisible, setLoginVisible] = useState(false);
   const [remindersEnabled, setReminders] = useState(false);
   const [reminderMinutes, setReminderMinutesState] = useState<5 | 10 | 15>(10);
+  const [notificationPermissionDenied, setNotificationPermissionDenied] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [customClasses, setCustomClasses] = useState<TimetableClass[]>([]);
   const activeSync = useRef(0);
@@ -249,13 +244,13 @@ export function TimetableProvider({ children }: { children: React.ReactNode }) {
       await saveData(nextData);
       setNeedsLogin(false);
       setSyncStatus('idle');
-      setSyncNotice('Timetable synced just now.');
+      setSyncNotice(strings.errors.sync.noticeSynced);
       setTimeout(() => setSyncNotice(null), 3500);
       if (remindersEnabled) await scheduleReminders({ ...nextData, classes: [...nextData.classes, ...customClasses] }, reminderMinutes);
       return true;
     } catch (syncError) {
       if (session !== sessionVersion.current) return false;
-      const message = syncError instanceof Error ? syncError.message : 'Sync failed.';
+      const message = syncError instanceof Error ? syncError.message : strings.errors.sync.failed;
       setError(message);
       if (syncError instanceof KayaSyncError && syncError.code === 'AUTH') {
         setNeedsLogin(true);
@@ -274,12 +269,12 @@ export function TimetableProvider({ children }: { children: React.ReactNode }) {
 
   const login = useCallback(async (username: string, password: string) => {
     const cleanUsername = username.trim();
-    if (!cleanUsername || !password) throw new Error('Enter both username and password.');
+    if (!cleanUsername || !password) throw new Error(strings.login.enterCredentials);
 
     const session = sessionVersion.current;
     const synced = await syncWithCredentials(cleanUsername, password);
     if (session !== sessionVersion.current) return;
-    if (!synced) throw new Error('A sync is already in progress. Try again in a moment.');
+    if (!synced) throw new Error(strings.login.syncInProgress);
     await SecureStore.setItemAsync(USERNAME_KEY, cleanUsername);
     await SecureStore.setItemAsync(PASSWORD_KEY, password);
     if (session !== sessionVersion.current) return;
@@ -291,8 +286,22 @@ export function TimetableProvider({ children }: { children: React.ReactNode }) {
   const showLogin = useCallback(() => setLoginVisible(true), []);
   const hideLogin = useCallback(() => setLoginVisible(false), []);
 
+  const checkNotificationPermission = useCallback(async () => {
+    if (Platform.OS === 'web') {
+      setNotificationPermissionDenied(false);
+      return;
+    }
+    try {
+      const permissions = await Notifications.getPermissionsAsync();
+      notificationPermissionGranted = permissions.granted;
+      setNotificationPermissionDenied(!permissions.granted);
+    } catch {
+      // Keep the last known state if the OS query fails.
+    }
+  }, []);
+
   const refresh = useCallback(async () => {
-    if (!credentials) throw new Error('Log in before syncing.');
+    if (!credentials) throw new Error(strings.errors.sync.loginRequired);
     await syncWithCredentials(credentials.username, credentials.password);
   }, [credentials, syncWithCredentials]);
 
@@ -326,7 +335,11 @@ export function TimetableProvider({ children }: { children: React.ReactNode }) {
   const setRemindersEnabled = useCallback(async (enabled: boolean) => {
     if (enabled) {
       const scheduled = await scheduleReminders({ ...data, classes: [...data.classes, ...customClasses] }, reminderMinutes);
-      if (!scheduled) throw new Error('Notifications are disabled. Allow them in Android Settings to use class reminders.');
+      if (!scheduled) {
+        setNotificationPermissionDenied(true);
+        throw new Error(strings.errors.sync.notificationsDisabled);
+      }
+      setNotificationPermissionDenied(false);
     } else {
       await cancelScheduledReminders();
     }
@@ -338,7 +351,8 @@ export function TimetableProvider({ children }: { children: React.ReactNode }) {
     setReminderMinutesState(minutes);
     await AsyncStorage.setItem(REMINDER_MINUTES_KEY, String(minutes));
     if (remindersEnabled) {
-      await scheduleReminders({ ...data, classes: [...data.classes, ...customClasses] }, minutes);
+      const scheduled = await scheduleReminders({ ...data, classes: [...data.classes, ...customClasses] }, minutes);
+      setNotificationPermissionDenied(!scheduled);
     }
   }, [data, customClasses, remindersEnabled]);
 
@@ -348,10 +362,10 @@ export function TimetableProvider({ children }: { children: React.ReactNode }) {
     const nextClass: TimetableClass = {
       custom_id: `custom-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       is_custom: true,
-      course: input.courseCode?.trim() || 'CUSTOM',
+      course: input.courseCode?.trim() || strings.personalClass.defaultCourse,
       course_name: input.courseName.trim(),
       section: '',
-      faculty: input.faculty?.trim() || 'Personal class',
+      faculty: input.faculty?.trim() || strings.personalClass.defaultFaculty,
       faculty_code: '',
       faculty_mobile: '',
       day: input.day,
@@ -371,9 +385,9 @@ export function TimetableProvider({ children }: { children: React.ReactNode }) {
     const room = campus ? `${campus}-${input.room.trim()}` : input.room.trim();
     const nextCustomClasses = customClasses.map((item) => (item.custom_id === id || classIdentity(item) === id) ? {
       ...item,
-      course: input.courseCode?.trim() || 'CUSTOM',
+      course: input.courseCode?.trim() || strings.personalClass.defaultCourse,
       course_name: input.courseName.trim(),
-      faculty: input.faculty?.trim() || 'Personal class',
+      faculty: input.faculty?.trim() || strings.personalClass.defaultFaculty,
       day: input.day,
       time: `CUSTOM | ${input.startTime}-${input.endTime}`,
       room,
@@ -394,15 +408,6 @@ export function TimetableProvider({ children }: { children: React.ReactNode }) {
     setCustomClasses([]);
     await AsyncStorage.removeItem(CUSTOM_CLASSES_KEY);
     if (remindersEnabled) await scheduleReminders({ ...data, classes: data.classes }, reminderMinutes);
-  }, [data, remindersEnabled, reminderMinutes]);
-
-  const exportCustomClasses = useCallback(() => JSON.stringify(customClasses, null, 2), [customClasses]);
-
-  const importCustomClasses = useCallback(async (json: string) => {
-    const normalized = parseCustomClassesJson(json);
-    setCustomClasses(normalized);
-    await AsyncStorage.setItem(CUSTOM_CLASSES_KEY, JSON.stringify(normalized));
-    if (remindersEnabled) await scheduleReminders({ ...data, classes: [...data.classes, ...normalized] }, reminderMinutes);
   }, [data, remindersEnabled, reminderMinutes]);
 
   useEffect(() => {
@@ -458,8 +463,23 @@ export function TimetableProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!ready || !credentials) return;
+    // Intentionally sync once when credentials are restored or changed, not
+    // whenever a callback dependency such as custom classes changes.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     syncWithCredentials(credentials.username, credentials.password).catch(() => {});
-  }, [ready, credentials]); // Intentionally sync once when credentials are restored or changed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, credentials]);
+
+  useEffect(() => {
+    if (!ready) return;
+    // Sync notification permission state with the OS and keep listening for changes.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    checkNotificationPermission();
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') checkNotificationPermission();
+    });
+    return () => subscription.remove();
+  }, [ready, checkNotificationPermission]);
 
   useEffect(() => {
     if (!ready || !credentials) return;
@@ -474,9 +494,9 @@ export function TimetableProvider({ children }: { children: React.ReactNode }) {
 
   const classes = useMemo(() => [...data.classes, ...customClasses], [data.classes, customClasses]);
   const value = useMemo(() => ({
-    data, ready, syncing, error, syncStatus, syncNotice, needsLogin, hasCredentials: credentials !== null, loginVisible, remindersEnabled, reminderMinutes, classes,
-    login, showLogin, hideLogin, refresh, logout, setRemindersEnabled, setReminderMinutes, addCustomClass, updateCustomClass, deleteCustomClass, clearCustomClasses, exportCustomClasses, importCustomClasses,
-  }), [data, ready, syncing, error, syncStatus, syncNotice, needsLogin, credentials, loginVisible, remindersEnabled, reminderMinutes, classes, login, showLogin, hideLogin, refresh, logout, setRemindersEnabled, setReminderMinutes, addCustomClass, updateCustomClass, deleteCustomClass, clearCustomClasses, exportCustomClasses, importCustomClasses]);
+    data, ready, syncing, error, syncStatus, syncNotice, needsLogin, hasCredentials: credentials !== null, loginVisible, remindersEnabled, reminderMinutes, notificationPermissionDenied, classes,
+    login, showLogin, hideLogin, refresh, logout, setRemindersEnabled, setReminderMinutes, addCustomClass, updateCustomClass, deleteCustomClass, clearCustomClasses,
+  }), [data, ready, syncing, error, syncStatus, syncNotice, needsLogin, credentials, loginVisible, remindersEnabled, reminderMinutes, notificationPermissionDenied, classes, login, showLogin, hideLogin, refresh, logout, setRemindersEnabled, setReminderMinutes, addCustomClass, updateCustomClass, deleteCustomClass, clearCustomClasses]);
 
   return <TimetableContext.Provider value={value}>{children}</TimetableContext.Provider>;
 }
