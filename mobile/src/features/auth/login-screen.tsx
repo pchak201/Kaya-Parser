@@ -1,10 +1,22 @@
 import { useEffect, useRef, useState, type ComponentRef, type RefObject } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Linking,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { BlurView } from 'expo-blur';
-import Animated, { Easing, ReduceMotion, runOnJS, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import Animated, { Easing, ReduceMotion, runOnJS, useAnimatedStyle, useSharedValue, withTiming, withRepeat } from 'react-native-reanimated';
 
 import { useAppTheme } from '@/context/theme-context';
 import { hasNativeBlurSupport } from '@/features/settings/blur-support';
+import { KAYA_LOGIN_URL } from '@/features/timetable/kaya-client';
 import { useTimetable } from '@/features/timetable/timetable-context';
 import { useAndroidBackHandler } from '@/hooks/use-android-back-handler';
 import { useReducedMotionPreference } from '@/hooks/use-reduced-motion';
@@ -23,12 +35,34 @@ export function LoginScreen({ visible, onClose, blurTarget }: { visible: boolean
   const [mounted, setMounted] = useState(visible);
   const passwordInputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const progress = useSharedValue(visible ? 1 : 0);
+  const shake = useSharedValue(0);
 
   const handleLogin = async () => {
     if (syncing) return;
     setError(null);
     try { await login(username, password); }
-    catch (loginError) { setError(loginError instanceof Error ? loginError.message : strings.login.failed); }
+    catch (loginError) {
+      setError(loginError instanceof Error ? loginError.message : strings.login.failed);
+      // Shake the inputs so the user knows something went wrong.
+      // Reset to 0 first so the animation restarts on every error, not just the first.
+      shake.value = 0;
+      if (!reducedMotion) {
+        shake.value = withRepeat(
+          withTiming(12, { duration: 60, easing: Easing.out(Easing.cubic) }),
+          3,
+          true,
+        );
+      }
+    }
+  };
+
+  const handleForgotPassword = async () => {
+    try {
+      await Linking.openURL('https://kaya.cse.kiit.ac.in/login/password_reset/');
+    } catch {
+      // Fall back to the login page if the reset URL cannot be opened.
+      await Linking.openURL(KAYA_LOGIN_URL).catch(() => {});
+    }
   };
 
   const handleUsernameChange = (value: string) => {
@@ -121,53 +155,75 @@ export function LoginScreen({ visible, onClose, blurTarget }: { visible: boolean
             <Text style={[styles.kicker, { color: colors.selectedPill }]}>{strings.login.kicker}</Text>
             <Text style={[styles.subtitle, { color: colors.secondaryText }]}>{strings.login.subtitle}</Text>
             <View style={styles.form}>
-              <Text style={[styles.label, { color: colors.secondaryText }]}>{strings.login.usernameLabel}</Text>
-              <TextInput
-                accessibilityLabel={strings.login.usernameA11y}
-                value={username}
-                onChangeText={handleUsernameChange}
-                autoCapitalize="none"
-                autoCorrect={false}
-                autoComplete="username"
-                textContentType="username"
-                returnKeyType="next"
-                submitBehavior="submit"
-                onSubmitEditing={() => passwordInputRef.current?.focus()}
-                placeholder={strings.login.usernamePlaceholder}
-                placeholderTextColor={colors.mutedText}
-                style={[styles.input, { color: colors.text, borderColor: colors.border }]}
-              />
-              <Text style={[styles.label, { color: colors.secondaryText }]}>{strings.login.passwordLabel}</Text>
-              <View style={styles.passwordWrap}>
+              <View style={styles.labelWrap}>
+                <Text style={[styles.label, { color: colors.secondaryText }]}>{strings.login.usernameLabel}</Text>
+              </View>
+              <Animated.View
+                style={[
+                  styles.inputContainer,
+                  {
+                    transform: [{ translateX: shake }],
+                    borderColor: error ? (isDark ? '#FCA5A5' : '#B42323') : colors.border,
+                  },
+                ]}>
                 <TextInput
-                  ref={passwordInputRef}
-                  accessibilityLabel={strings.login.passwordA11y}
-                  value={password}
-                  onChangeText={handlePasswordChange}
-                  secureTextEntry={!showPassword}
+                  accessibilityLabel={strings.login.usernameA11y}
+                  value={username}
+                  onChangeText={handleUsernameChange}
                   autoCapitalize="none"
                   autoCorrect={false}
-                  autoComplete="current-password"
-                  textContentType="password"
-                  returnKeyType="done"
-                  submitBehavior="blurAndSubmit"
-                  onSubmitEditing={handleLogin}
-                  placeholder={strings.login.passwordPlaceholder}
+                  autoComplete="username"
+                  textContentType="username"
+                  returnKeyType="next"
+                  submitBehavior="submit"
+                  onSubmitEditing={() => passwordInputRef.current?.focus()}
+                  placeholder={strings.login.usernamePlaceholder}
                   placeholderTextColor={colors.mutedText}
-                  style={[styles.input, styles.passwordInput, { color: colors.text, borderColor: colors.border }]}
+                  style={[styles.input, { color: colors.text, borderColor: 'transparent' }]}
                 />
-                <Pressable
-                  onPress={() => setShowPassword((current) => !current)}
-                  accessibilityRole="button"
-                  accessibilityLabel={showPassword ? strings.login.hidePasswordA11y : strings.login.showPasswordA11y}
-                  accessibilityState={{ selected: showPassword }}
-                  hitSlop={8}
-                  style={styles.passwordToggle}>
-                  <Text style={[styles.passwordToggleText, { color: colors.secondaryText }]}>
-                    {showPassword ? strings.login.hidePassword : strings.login.showPassword}
-                  </Text>
-                </Pressable>
+              </Animated.View>
+              <View style={styles.labelWrap}>
+                <Text style={[styles.label, { color: colors.secondaryText }]}>{strings.login.passwordLabel}</Text>
               </View>
+              <Animated.View
+                style={[
+                  styles.inputContainer,
+                  {
+                    transform: [{ translateX: shake }],
+                    borderColor: error ? (isDark ? '#FCA5A5' : '#B42323') : colors.border,
+                  },
+                ]}>
+                <View style={styles.passwordWrap}>
+                  <TextInput
+                    ref={passwordInputRef}
+                    accessibilityLabel={strings.login.passwordA11y}
+                    value={password}
+                    onChangeText={handlePasswordChange}
+                    secureTextEntry={!showPassword}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    autoComplete="current-password"
+                    textContentType="password"
+                    returnKeyType="done"
+                    submitBehavior="blurAndSubmit"
+                    onSubmitEditing={handleLogin}
+                    placeholder={strings.login.passwordPlaceholder}
+                    placeholderTextColor={colors.mutedText}
+                    style={[styles.input, styles.passwordInput, { color: colors.text, borderColor: 'transparent' }]}
+                  />
+                  <Pressable
+                    onPress={() => setShowPassword((current) => !current)}
+                    accessibilityRole="button"
+                    accessibilityLabel={showPassword ? strings.login.hidePasswordA11y : strings.login.showPasswordA11y}
+                    accessibilityState={{ selected: showPassword }}
+                    hitSlop={8}
+                    style={styles.passwordToggle}>
+                    <Text style={[styles.passwordToggleText, { color: colors.secondaryText }]}>
+                      {showPassword ? strings.login.hidePassword : strings.login.showPassword}
+                    </Text>
+                  </Pressable>
+                </View>
+              </Animated.View>
               {!!error && <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={[styles.error, { color: isDark ? '#FCA5A5' : '#B42323' }]}>{error}</Text>}
               <Pressable
                 onPress={handleLogin}
@@ -177,6 +233,14 @@ export function LoginScreen({ visible, onClose, blurTarget }: { visible: boolean
                 accessibilityState={{ busy: syncing, disabled: syncing }}
                 style={[styles.button, { backgroundColor: colors.selectedPill, opacity: syncing ? 0.7 : 1 }]}>
                 {syncing ? <ActivityIndicator color="#ffffff" /> : <Text style={styles.buttonText}>{strings.login.submit}</Text>}
+              </Pressable>
+              <Pressable
+                onPress={handleForgotPassword}
+                disabled={syncing}
+                accessibilityRole="button"
+                accessibilityLabel={strings.login.forgotPasswordA11y}
+                style={styles.forgotPasswordLink}>
+                <Text style={[styles.forgotPasswordText, { color: colors.secondaryText }]}>{strings.login.forgotPassword}</Text>
               </Pressable>
               <Text style={[styles.note, { color: colors.mutedText }]}>{strings.login.note}</Text>
             </View>
@@ -198,7 +262,9 @@ const styles = StyleSheet.create({
   subtitle: { fontSize: 14, lineHeight: 20, marginTop: 7 },
   form: { marginTop: 18 },
   label: { fontSize: 12, fontWeight: '700', marginBottom: 7, marginTop: 6 },
-  input: { borderRadius: 11, borderWidth: 1, fontSize: 16, paddingHorizontal: 13, paddingVertical: 12 },
+  labelWrap: { marginBottom: 2 },
+  input: { borderRadius: 11, borderWidth: 1, fontSize: 16 },
+  inputContainer: { borderRadius: 11, borderWidth: 1, overflow: 'hidden', paddingHorizontal: 13, paddingVertical: 12 },
   passwordWrap: { position: 'relative', justifyContent: 'center' },
   passwordInput: { paddingRight: 68 },
   passwordToggle: { position: 'absolute', right: 6, top: 0, bottom: 0, justifyContent: 'center', paddingHorizontal: 8 },
@@ -206,5 +272,7 @@ const styles = StyleSheet.create({
   error: { fontSize: 13, lineHeight: 18, marginTop: 12 },
   button: { alignItems: 'center', borderRadius: 12, marginTop: 18, minHeight: 48, justifyContent: 'center' },
   buttonText: { color: '#ffffff', fontSize: 15, fontWeight: '800' },
+  forgotPasswordLink: { alignItems: 'center', marginTop: 12 },
+  forgotPasswordText: { fontSize: 12, color: '#4F46E5', textDecorationLine: 'underline' },
   note: { fontSize: 12, marginTop: 14, textAlign: 'center' },
 });

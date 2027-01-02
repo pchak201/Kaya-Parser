@@ -1,6 +1,6 @@
 import * as Haptics from 'expo-haptics';
-import { BlurView } from 'expo-blur';
-import { useCallback, useEffect, useState, type ComponentRef, type RefObject } from 'react';
+import { BlurTargetView, BlurView } from 'expo-blur';
+import { memo, useCallback, useEffect, useRef, useState, type ComponentRef, type RefObject } from 'react';
 import {
   Linking,
   Platform,
@@ -77,6 +77,74 @@ function formatCampusRoom(room: string) {
   return room;
 }
 
+/** Frosted-glass action button with native blur, pressed-state tint, and subtle border. */
+function GlassActionButton({
+  children,
+  colors,
+  isDark,
+  onPress,
+  accessibilityLabel,
+  accessibilityRole,
+  textColor,
+}: {
+  children: React.ReactNode;
+  colors: AppColors;
+  isDark: boolean;
+  onPress: () => void;
+  accessibilityLabel: string;
+  accessibilityRole: 'button' | 'link';
+  textColor: string;
+}) {
+  const glassTarget = useRef<ComponentRef<typeof View>>(null);
+  const { reduceTransparency } = useAppTheme();
+  const glassEnabled = hasNativeBlurSupport() && !reduceTransparency;
+
+  const glassBorder = glassEnabled
+    ? isDark
+      ? 'rgba(255, 255, 255, 0.14)'
+      : 'rgba(91, 105, 136, 0.24)'
+    : colors.border;
+
+  const glassBg = glassEnabled
+    ? isDark
+      ? 'rgba(255, 255, 255, 0.05)'
+      : 'rgba(255, 255, 255, 0.08)'
+    : 'transparent';
+
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole={accessibilityRole}
+      accessibilityLabel={accessibilityLabel}
+      style={({ pressed }) => [
+        styles.actionButton,
+        {
+          borderColor: glassBorder,
+          borderWidth: 1,
+          backgroundColor: pressed ? colors.surfaceMuted : glassBg,
+          opacity: pressed ? 0.85 : 1,
+        },
+      ]}>
+      {glassEnabled && (
+        <>
+          <BlurTargetView ref={glassTarget} style={StyleSheet.absoluteFill} pointerEvents="none">
+            <View style={[StyleSheet.absoluteFill, { backgroundColor: glassBg }]} />
+          </BlurTargetView>
+          <BlurView
+            intensity={24}
+            blurMethod="dimezisBlurViewSdk31Plus"
+            blurTarget={glassTarget}
+            tint={isDark ? 'dark' : 'light'}
+            style={StyleSheet.absoluteFill}
+            pointerEvents="none"
+          />
+        </>
+      )}
+      {children}
+    </Pressable>
+  );
+}
+
 function callNumber(mobile: string) {
   if (!mobile) return;
   if (Platform.OS !== 'web') {
@@ -85,7 +153,7 @@ function callNumber(mobile: string) {
   Linking.openURL(`tel:${mobile}`).catch(() => {});
 }
 
-export function ClassDetailModal({
+const ClassDetailModal = memo(function ClassDetailModal({
   item,
   visible,
   onClose,
@@ -409,22 +477,26 @@ export function ClassDetailModal({
 
             <View style={styles.actionRow}>
               {(renderedItem.is_custom || renderedItem.type === 'CUSTOM') && onEdit && (
-                <Pressable
+                <GlassActionButton
                   onPress={() => onEdit(renderedItem)}
-                  accessibilityRole="button"
                   accessibilityLabel={strings.classDetail.editA11y}
-                  style={[styles.actionButton, { backgroundColor: colors.accentSoft }]}>
-                  <Text style={[styles.closeButtonText, { color: colors.accentText }]}>{strings.classDetail.edit}</Text>
-                </Pressable>
+                  accessibilityRole="button"
+                  colors={colors}
+                  isDark={isDark}
+                  textColor={colors.accentText}>
+                  <Text style={[styles.actionButtonText, { color: colors.accentText }]}>{strings.classDetail.edit}</Text>
+                </GlassActionButton>
               )}
               {(renderedItem.is_custom || renderedItem.type === 'CUSTOM') && onDelete && (
-                <Pressable
+                <GlassActionButton
                   onPress={() => setConfirmDelete(true)}
-                  accessibilityRole="button"
                   accessibilityLabel={strings.classDetail.deleteA11y}
-                  style={[styles.actionButton, { backgroundColor: '#FDECEC' }]}>
-                  <Text style={[styles.closeButtonText, { color: '#C53B3B' }]}>{strings.classDetail.delete}</Text>
-                </Pressable>
+                  accessibilityRole="button"
+                  colors={colors}
+                  isDark={isDark}
+                  textColor='#C53B3B'>
+                  <Text style={[styles.actionButtonText, { color: '#C53B3B' }]}>{strings.classDetail.delete}</Text>
+                </GlassActionButton>
               )}
             </View>
           </ScrollView>
@@ -465,7 +537,9 @@ export function ClassDetailModal({
         )}
     </GestureHandlerRootView>
   );
-}
+});
+
+export { ClassDetailModal };
 
 const styles = StyleSheet.create({
   overlay: {
@@ -661,14 +735,23 @@ const styles = StyleSheet.create({
   actionRow: {
     flexDirection: 'row',
     gap: 8,
-    marginTop: 8,
+    marginTop: 16,
+    paddingHorizontal: 4,
   },
   actionButton: {
     alignItems: 'center',
     borderRadius: 12,
+    borderWidth: 1,
     flex: 1,
-    minHeight: 46,
+    minHeight: 48,
     justifyContent: 'center',
+    overflow: 'hidden',
+    paddingHorizontal: 12,
+  },
+  actionButtonText: {
+    fontSize: 14,
+    fontWeight: '800',
+    textAlign: 'center',
   },
   confirmOverlay: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, alignItems: 'center', justifyContent: 'center', padding: 24 },
   confirmBackdrop: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: 'rgba(0,0,0,0.62)' },

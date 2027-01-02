@@ -1,13 +1,14 @@
 import * as Haptics from 'expo-haptics';
 import { BlurView } from 'expo-blur';
 import React, { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type RefObject } from 'react';
-import { Alert, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, type StyleProp, type TextInputProps, type ViewStyle, View } from 'react-native';
+import { Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, type StyleProp, type TextInputProps, type ViewStyle, View } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Animated, { Easing, Extrapolation, interpolate, interpolateColor, ReduceMotion, runOnJS, useAnimatedScrollHandler, useAnimatedStyle, useSharedValue, withSpring, withTiming, type SharedValue } from 'react-native-reanimated';
 
 import { AppColors, useAppTheme } from '@/context/theme-context';
 import { hasNativeBlurSupport } from '@/features/settings/blur-support';
+import { ConfirmDialog } from '@/features/settings/settings-dialogs';
 import { CustomClassInput, TimetableClass, useTimetable } from '@/features/timetable/timetable-context';
 import { useAndroidBackHandler } from '@/hooks/use-android-back-handler';
 import { useReducedMotionPreference } from '@/hooks/use-reduced-motion';
@@ -148,6 +149,7 @@ export function AddClassModal({ visible, onClose, editingClass = null, blurTarge
   const [error, setError] = useState('');
   const [errorField, setErrorField] = useState<ErrorField>('');
   const [initialForm, setInitialForm] = useState<FormSnapshot | null>(null);
+  const [discardVisible, setDiscardVisible] = useState(false);
   const progress = useSharedValue(0);
   const dragY = useSharedValue(0);
   const sheetHeight = useSharedValue(560);
@@ -205,28 +207,13 @@ export function AddClassModal({ visible, onClose, editingClass = null, blurTarge
 
   const nativeScrollGesture = useMemo(() => Gesture.Native(), []);
 
-  const showDiscardAlert = useCallback(() => {
-    Alert.alert(
-      strings.addClass.discardTitle,
-      strings.addClass.discardMessage,
-      [
-        { text: strings.addClass.keepEditing, style: 'cancel' },
-        {
-          text: strings.addClass.discard,
-          style: 'destructive',
-          onPress: () => onClose(),
-        },
-      ]
-    );
-  }, [onClose]);
-
   const requestClose = useCallback(() => {
     if (isDirty) {
-      showDiscardAlert();
+      setDiscardVisible(true);
       return;
     }
     onClose();
-  }, [isDirty, onClose, showDiscardAlert]);
+  }, [isDirty, onClose]);
 
   const dragGesture = useMemo(() => {
     const springBack = () => {
@@ -257,7 +244,7 @@ export function AddClassModal({ visible, onClose, editingClass = null, blurTarge
 
         if ((pastThreshold || fastFlick) && dirtyShared.value) {
           springBack();
-          runOnJS(showDiscardAlert)();
+          setDiscardVisible(true);
           return;
         }
 
@@ -303,7 +290,7 @@ export function AddClassModal({ visible, onClose, editingClass = null, blurTarge
           springBack();
         }
       });
-  }, [closing, dirtyShared, dragY, nativeScrollGesture, onClose, reduceMotionMode, scrollAtTop, sheetHeight, showDiscardAlert]);
+  }, [closing, dirtyShared, dragY, nativeScrollGesture, onClose, reduceMotionMode, scrollAtTop, sheetHeight]);
 
   const scrollHandler = useAnimatedScrollHandler({
     onScroll: (event) => {
@@ -390,6 +377,10 @@ export function AddClassModal({ visible, onClose, editingClass = null, blurTarge
   }, [visible, mounted, progress, reduceMotionMode]);
 
   useAndroidBackHandler(mounted, () => {
+    if (discardVisible) {
+      setDiscardVisible(false);
+      return true;
+    }
     if (visible && !closing.value) requestClose();
     return true;
   });
@@ -449,6 +440,7 @@ export function AddClassModal({ visible, onClose, editingClass = null, blurTarge
   if (!mounted) return null;
 
   return (
+    <>
       <GestureHandlerRootView style={styles.modalRoot}>
         <Animated.View pointerEvents="none" style={[styles.modalBackdrop, backdropStyle]}>
           {blurEnabled && (
@@ -556,6 +548,23 @@ export function AddClassModal({ visible, onClose, editingClass = null, blurTarge
         </GestureDetector>
         </KeyboardAvoidingView>
       </GestureHandlerRootView>
+      <ConfirmDialog
+        visible={discardVisible}
+        onCancel={() => setDiscardVisible(false)}
+        onConfirm={() => {
+          setDiscardVisible(false);
+          onClose();
+        }}
+        blurTarget={blurTarget}
+        colors={colors}
+        isDark={isDark}
+        title={strings.addClass.discardTitle}
+        message={strings.addClass.discardMessage}
+        cancelLabel={strings.addClass.keepEditing}
+        confirmLabel={strings.addClass.discard}
+        confirmDestructive
+      />
+    </>
   );
 }
 

@@ -113,7 +113,7 @@ export default function HomeScreen() {
   const dragStartX = useSharedValue(-(todayIndex + FIRST_REAL_POSITION) * screenWidth);
   const tabProgress = useSharedValue(0);
 
-  const profile = data as unknown as StudentProfile;
+  const profile: StudentProfile = data;
 
   const todayLiveIndex = useMemo(() => {
     const todayClasses = classesByDay[DAYS[todayIndex]] ?? [];

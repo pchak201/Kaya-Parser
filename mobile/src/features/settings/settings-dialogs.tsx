@@ -269,6 +269,149 @@ export function LogoutConfirmDialog({
   );
 }
 
+export function ConfirmDialog({
+  visible,
+  onCancel,
+  onConfirm,
+  blurTarget,
+  colors,
+  isDark,
+  title,
+  message,
+  cancelLabel,
+  confirmLabel,
+  confirmDestructive = false,
+}: {
+  visible: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+  blurTarget?: BlurTarget;
+  colors: AppColors;
+  isDark: boolean;
+  title: string;
+  message: string;
+  cancelLabel: string;
+  confirmLabel: string;
+  confirmDestructive?: boolean;
+}) {
+  const { mounted, progress } = useDialogTransition(visible);
+  const { reduceTransparency } = useAppTheme();
+  const blurEnabled = hasNativeBlurSupport() && !reduceTransparency;
+
+  const overlayStyle = useAnimatedStyle(() => ({ opacity: Math.max(0, Math.min(1, progress.value)) }));
+  const cardStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(progress.value, [0, 0.45], [0, 1], 'clamp'),
+    transform: [
+      { translateY: interpolate(progress.value, [0, 1], [30, 0]) },
+      { scale: interpolate(progress.value, [0, 1], [0.9, 1]) },
+    ],
+  }));
+
+  useAndroidBackHandler(mounted, () => {
+    if (visible) onCancel();
+    return true;
+  });
+
+  if (!mounted) return null;
+
+  const glassBorder = blurEnabled
+    ? isDark
+      ? 'rgba(255, 255, 255, 0.16)'
+      : 'rgba(91, 105, 136, 0.28)'
+    : colors.border;
+
+  const confirmBg = confirmDestructive ? '#C53B3B' : colors.selectedPill;
+  const confirmTextColor = confirmDestructive ? '#FFFFFF' : '#FFFFFF';
+
+  return (
+    <Animated.View style={[styles.logoutOverlay, overlayStyle]}>
+      {blurEnabled && (
+        <BlurView intensity={40} blurMethod="dimezisBlurViewSdk31Plus" blurTarget={blurTarget} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+      )}
+      <View
+        style={[
+          styles.logoutTint,
+          {
+            backgroundColor: blurEnabled
+              ? isDark
+                ? 'rgba(0, 0, 0, 0.34)'
+                : 'rgba(255, 255, 255, 0.28)'
+              : isDark
+                ? 'rgba(0, 0, 0, 0.72)'
+                : 'rgba(233, 238, 247, 0.82)',
+          },
+        ]}
+      />
+      <Pressable
+        style={styles.logoutDismiss}
+        onPress={onCancel}
+        accessibilityRole="button"
+        accessibilityLabel={strings.common.cancel}
+      />
+      <View style={styles.logoutCenter} pointerEvents="box-none">
+        <Animated.View style={[styles.logoutCardShadow, cardStyle]}>
+          <View
+            accessibilityViewIsModal
+            role="alertdialog"
+            style={[styles.logoutCard, { backgroundColor: colors.card, borderColor: glassBorder }]}>
+            {blurEnabled && (
+              <>
+                <BlurView
+                  intensity={70}
+                  blurMethod="dimezisBlurViewSdk31Plus"
+                  blurTarget={blurTarget}
+                  tint={isDark ? 'dark' : 'light'}
+                  style={StyleSheet.absoluteFill}
+                />
+                <View
+                  pointerEvents="none"
+                  style={[
+                    StyleSheet.absoluteFill,
+                    {
+                      backgroundColor: isDark
+                        ? 'rgba(23, 25, 35, 0.5)'
+                        : 'rgba(255, 255, 255, 0.52)',
+                    },
+                  ]}
+                />
+              </>
+            )}
+            <View style={styles.logoutCardContent}>
+              <Text accessibilityRole="header" style={[styles.logoutTitle, { color: colors.text }]}>
+                {title}
+              </Text>
+              <Text style={[styles.logoutMessage, { color: colors.secondaryText }]}>{message}</Text>
+              <View style={styles.logoutActions}>
+                <Pressable
+                  onPress={onCancel}
+                  accessibilityRole="button"
+                  accessibilityLabel={strings.common.cancel}
+                  style={[
+                    styles.logoutAction,
+                    {
+                      backgroundColor: blurEnabled
+                        ? isDark
+                          ? 'rgba(255, 255, 255, 0.1)'
+                          : 'rgba(255, 255, 255, 0.5)'
+                        : colors.surfaceMuted,
+                      borderColor: glassBorder,
+                      borderWidth: blurEnabled ? 1 : 0,
+                    },
+                  ]}>
+                  <Text style={[styles.logoutActionText, { color: colors.text }]}>{cancelLabel}</Text>
+                </Pressable>
+                <Pressable onPress={onConfirm} accessibilityRole="button" accessibilityLabel={confirmLabel} style={[styles.logoutAction, { backgroundColor: confirmBg }]}>
+                  <Text style={[styles.logoutActionText, { color: confirmTextColor }]}>{confirmLabel}</Text>
+                </Pressable>
+              </View>
+            </View>
+          </View>
+        </Animated.View>
+      </View>
+    </Animated.View>
+  );
+}
+
 const styles = StyleSheet.create({
   logoutOverlay: { bottom: 0, left: 0, position: 'absolute', right: 0, top: 0, zIndex: 20 },
   logoutTint: { bottom: 0, left: 0, position: 'absolute', right: 0, top: 0 },

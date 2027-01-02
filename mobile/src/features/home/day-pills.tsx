@@ -1,5 +1,5 @@
 import { BlurTargetView, BlurView } from 'expo-blur';
-import { useEffect, useRef, type ComponentRef } from 'react';
+import { memo, useEffect, useRef, type ComponentRef } from 'react';
 import { StyleSheet } from 'react-native';
 import Animated, {
   cancelAnimation,
@@ -125,7 +125,7 @@ type DayPillsProps = {
   onSelectDay: (index: number) => void;
 };
 
-export function DayPills({
+const DayPills = memo(function DayPills({
   colors,
   isDark,
   screenWidth,
@@ -384,7 +384,9 @@ export function DayPills({
       </View>
     </View>
   );
-}
+});
+
+export { DayPills };
 
 const styles = StyleSheet.create({
   dayBar: {

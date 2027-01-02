@@ -1,7 +1,7 @@
 import { strings } from '../../i18n/strings.ts';
 
 const KAYA_HOSTNAME = 'kaya.cse.kiit.ac.in';
-const KAYA_LOGIN_URL = `https://${KAYA_HOSTNAME}/login/`;
+export const KAYA_LOGIN_URL = `https://${KAYA_HOSTNAME}/login/`;
 
 export type KayaSyncErrorCode = 'NETWORK' | 'AUTH' | 'FORMAT';
 
@@ -219,8 +219,13 @@ export async function syncKaya(username: string, password: string): Promise<Kaya
     assertKayaResponse(loginResponse);
 
     const loginHtml = await loginResponse.text();
-    const csrfMatch = loginHtml.match(/name=["']csrfmiddlewaretoken["'][^>]*value=["']([^"']+)["']/i)
-      ?? loginHtml.match(/value=["']([^"']+)["'][^>]*name=["']csrfmiddlewaretoken["']/i);
+    // Match a CSRF input token regardless of attribute ordering, as long as it's
+    // inside an <input> tag with both name="csrfmiddlewaretoken" and a value.
+    const csrfMatch = loginHtml.match(
+      /<input\b[^>]*?\bname=["']csrfmiddlewaretoken["'][^>]*?\bvalue=["']([^"']*)["']/i
+    ) ?? loginHtml.match(
+      /<input\b[^>]*?\bvalue=["']([^"']*)["'][^>]*?\bname=["']csrfmiddlewaretoken["']/i
+    );
     if (!csrfMatch) throw new KayaSyncError('FORMAT', strings.errors.kaya.loginPageChanged);
 
     let response: Response;
@@ -243,11 +248,14 @@ export async function syncKaya(username: string, password: string): Promise<Kaya
     assertKayaResponse(response);
 
     const dashboardHtml = await response.text();
-    if (/name=["']password["']|id=["']password["']|login form/i.test(dashboardHtml) && !/data-dashboard-tt-chip/i.test(dashboardHtml)) {
-      throw new KayaSyncError('AUTH', strings.errors.kaya.sessionExpired);
-    }
+    // Check for explicit login failure text first so wrong credentials report
+    // "Login failed" instead of the generic "session expired".
     if (/invalid|incorrect|login failed/i.test(stripTags(dashboardHtml)) && !/data-dashboard-tt-chip/i.test(dashboardHtml)) {
       throw new KayaSyncError('AUTH', strings.errors.kaya.loginFailed);
+    }
+    // Still on the login page with no specific error message → session expired.
+    if (/name=["']password["']|id=["']password["']|login form/i.test(dashboardHtml) && !/data-dashboard-tt-chip/i.test(dashboardHtml)) {
+      throw new KayaSyncError('AUTH', strings.errors.kaya.sessionExpired);
     }
     try {
       return parseDashboard(dashboardHtml);

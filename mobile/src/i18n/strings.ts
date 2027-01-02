@@ -28,6 +28,7 @@ export const strings = {
     syncing: 'Syncing…',
     logOut: 'Log out',
     missingValue: '—',
+    moreIssue: (count: number) => `and ${count} more issue${count === 1 ? '' : 's'}`,
   },
   login: {
     kicker: 'KONNECT',
@@ -51,6 +52,8 @@ export const strings = {
     syncInProgress: 'A sync is already in progress. Try again in a moment.',
     logInToKaya: 'Log in to Kaya',
     signInAgain: 'Sign in again',
+    forgotPassword: 'Forgot password?',
+    forgotPasswordA11y: 'Reset Kaya password',
   },
   home: {
     header: {
@@ -181,15 +184,7 @@ export const strings = {
       resetTitle: 'Reset personal classes?',
       resetMessage: 'This removes every class you added manually. Kaya timetable classes will not be affected.',
       resetConfirm: 'Remove all',
-      calendarExportButton: 'Export to Calendar',
-      calendarExportA11y: 'Export personal classes to calendar',
-      calendarNoClassesTitle: 'No personal classes',
-      calendarNoClassesMessage: 'Add some personal classes first.',
-      calendarExportedTitle: 'Exported to Calendar',
-      calendarExportedMessage: (count: number) =>
-        `${count} class${count === 1 ? '' : 'es'} exported to your calendar.`,
-      calendarExportFailedTitle: 'Calendar export failed',
-      calendarExportFailedMessage: 'Could not export classes to your calendar. Try again.',
+
     },
     about: {
       title: 'Konnect',
@@ -325,6 +320,27 @@ export const strings = {
       loginFailed: 'Login failed. Check your Kaya username and password.',
       timetableChanged: 'Kaya’s timetable format changed. The timetable could not be read.',
       noEntries: 'No timetable entries found. Kaya may have changed its page or the login failed.',
+    },
+    import: {
+      tooLarge: 'Import file is too large.',
+      invalidJson: 'The import file is not valid JSON.',
+      notAnArray: 'The import file must contain a list of classes.',
+      tooMany: (max: number) => `Too many classes (maximum ${max}).`,
+      classNotObject: (index: number) => `Item ${index} is not a class object.`,
+      unsupportedField: (index: number, key: string) => `Item ${index} has an unsupported field: ${key}.`,
+      isCustomBoolean: (index: number) => `Item ${index}: is_custom must be true or false.`,
+      onlyCustom: (index: number) => `Item ${index}: type must be "CUSTOM".`,
+      supportStaffArray: (index: number) => `Item ${index}: support_staff must be a list.`,
+      noSupportStaff: (index: number) => `Item ${index}: support_staff must be empty.`,
+      dayInvalid: (index: number) => `Item ${index}: invalid day of the week.`,
+      timeFormat: (index: number) => `Item ${index}: use the format 9:00-10:00.`,
+      timeOrder: (index: number) => `Item ${index}: end time must be after start time.`,
+      missingField: (index: number, key: string) => `Item ${index}: missing required field "${key}".`,
+      fieldMustBeText: (index: number, key: string) => `Item ${index}: "${key}" must be text.`,
+      fieldTooLong: (index: number, key: string, max: number) => `Item ${index}: "${key}" is too long (max ${max} characters).`,
+      fixIssues: (lines: string) => `Please fix the following issues and try again:\n${lines}`,
+      bulletPrefix: '• ',
+      invalidClass: (index: number) => `Item ${index} is invalid.`,
     },
   },
 };

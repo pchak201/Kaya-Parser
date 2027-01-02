@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "Konnect",
-    "slug": "konnect",
+    "slug": "mobile",
     "version": "0.1.0",
     "orientation": "portrait",
     "icon": "./KonnectLogo.png",
@@ -34,13 +34,7 @@
         }
       ],
       "expo-secure-store",
-      "expo-notifications",
-      [
-        "expo-calendar",
-        {
-          "calendarPermission": "Allow Konnect to add your personal classes to your calendar."
-        }
-      ]
+      "expo-notifications"
     ],
     "experiments": {
       "typedRoutes": true,

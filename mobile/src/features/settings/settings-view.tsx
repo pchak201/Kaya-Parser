@@ -1,17 +1,16 @@
 import Constants from 'expo-constants';
 import * as Haptics from 'expo-haptics';
 import { BlurTargetView, BlurView } from 'expo-blur';
-import React, { useRef, useState, type ComponentRef } from 'react';
-import { Alert, Linking, Platform, ScrollView, StyleSheet } from 'react-native';
+import React, { memo, useRef, useState, type ComponentRef } from 'react';
+import { Linking, Platform, ScrollView, StyleSheet } from 'react-native';
 
 import { ThemePressable as Pressable, ThemeText as Text, ThemeView as View } from '@/components/theme-transition';
 import { useAppTheme } from '@/context/theme-context';
 import { FrostedBackdrop } from '@/features/settings/frosted-backdrop';
 import { hasNativeBlurSupport } from '@/features/settings/blur-support';
 import { AnimatedToggle, ReminderTimingPanel } from '@/features/settings/reminder-controls';
-import { LogoutConfirmDialog, PrivacyDialog } from '@/features/settings/settings-dialogs';
+import { ConfirmDialog, LogoutConfirmDialog, PrivacyDialog } from '@/features/settings/settings-dialogs';
 import { ThemeDropdown } from '@/features/settings/theme-dropdown';
-import { exportClassesToCalendar } from '@/features/settings/calendar-export';
 import { useTimetable } from '@/features/timetable/timetable-context';
 import { formatLastSynced, formatLastSyncedTimestamp } from '@/features/timetable/time-utils';
 import { strings } from '@/i18n/strings';
@@ -133,7 +132,7 @@ function GlassLogoutButton({
   );
 }
 
-export function SettingsView({ profile, active = true }: { profile: StudentProfile; active?: boolean }) {
+const SettingsView = memo(function SettingsView({ profile, active = true }: { profile: StudentProfile; active?: boolean }) {
   const { colors, isDark, reduceTransparencyPreference, setReduceTransparencyPreference } = useAppTheme();
   const {
     hasCredentials,
@@ -156,6 +155,7 @@ export function SettingsView({ profile, active = true }: { profile: StudentProfi
   const [notificationSettingsNeeded, setNotificationSettingsNeeded] = useState(false);
   const [logoutConfirmVisible, setLogoutConfirmVisible] = useState(false);
   const [privacyVisible, setPrivacyVisible] = useState(false);
+  const [resetConfirmVisible, setResetConfirmVisible] = useState(false);
   const settingsBlurTarget = useRef<ComponentRef<typeof View>>(null);
 
   const handleReminderToggle = () => {
@@ -206,31 +206,7 @@ export function SettingsView({ profile, active = true }: { profile: StudentProfi
   };
 
   const handleResetCustomClasses = () => {
-    Alert.alert(
-      strings.settings.personalClasses.resetTitle,
-      strings.settings.personalClasses.resetMessage,
-      [
-        { text: strings.common.cancel, style: 'cancel' },
-        { text: strings.settings.personalClasses.resetConfirm, style: 'destructive', onPress: () => clearCustomClasses() },
-      ],
-    );
-  };
-
-  const handleExportToCalendar = async () => {
-    const customClasses = classes.filter((item) => item.is_custom);
-    if (customClasses.length === 0) {
-      Alert.alert(strings.settings.personalClasses.calendarNoClassesTitle, strings.settings.personalClasses.calendarNoClassesMessage);
-      return;
-    }
-    try {
-      const created = await exportClassesToCalendar(customClasses);
-      Alert.alert(
-        strings.settings.personalClasses.calendarExportedTitle,
-        strings.settings.personalClasses.calendarExportedMessage(created),
-      );
-    } catch {
-      Alert.alert(strings.settings.personalClasses.calendarExportFailedTitle, strings.settings.personalClasses.calendarExportFailedMessage);
-    }
+    setResetConfirmVisible(true);
   };
 
   const showPermissionWarning = remindersEnabled && notificationPermissionDenied;
@@ -464,12 +440,6 @@ export function SettingsView({ profile, active = true }: { profile: StudentProfi
               <Text style={[styles.resetButtonText, { color: '#C53B3B' }]}>{strings.settings.personalClasses.resetButton}</Text>
             </Pressable>
           )}
-          {classes.some((item) => item.is_custom) && (
-            <Pressable onPress={handleExportToCalendar} accessibilityRole="button" style={[styles.resetButton, { borderColor: colors.border, backgroundColor: colors.card }]} accessibilityLabel={strings.settings.personalClasses.calendarExportA11y}>
-              <Text style={[styles.resetButtonText, { color: colors.secondaryText }]}>{strings.settings.personalClasses.calendarExportButton}</Text>
-            </Pressable>
-          )}
-
           <Text style={[styles.sectionLabel, { color: colors.secondaryText, marginTop: 28 }]}>{strings.settings.sections.about}</Text>
           <View style={[styles.aboutCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
             <FrostedBackdrop isDark={isDark} intensity={20} />
@@ -503,9 +473,27 @@ export function SettingsView({ profile, active = true }: { profile: StudentProfi
         colors={colors}
         isDark={isDark}
       />
+      <ConfirmDialog
+        visible={resetConfirmVisible}
+        onCancel={() => setResetConfirmVisible(false)}
+        onConfirm={() => {
+          setResetConfirmVisible(false);
+          clearCustomClasses();
+        }}
+        blurTarget={settingsBlurTarget}
+        colors={colors}
+        isDark={isDark}
+        title={strings.settings.personalClasses.resetTitle}
+        message={strings.settings.personalClasses.resetMessage}
+        cancelLabel={strings.common.cancel}
+        confirmLabel={strings.settings.personalClasses.resetConfirm}
+        confirmDestructive
+      />
     </View>
   );
-}
+});
+
+export { SettingsView };
 
 const styles = StyleSheet.create({
   settingsRoot: { flex: 1 },

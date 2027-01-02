@@ -154,6 +154,72 @@ test('syncKaya rejects an off-site redirect after submitting credentials', async
   }
 });
 
+test('syncKaya extracts CSRF token when value attribute comes before name', async () => {
+  const calls = [];
+  const originalFetch = globalThis.fetch;
+  // value-before-name attribute ordering (uncommon but valid HTML)
+  const loginHtml = `
+    <form method="post">
+      <input type="hidden" value="csrf-token-reversed" name="csrfmiddlewaretoken">
+    </form>
+  `;
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url, init });
+    if (init?.method === 'GET') return mockResponse({ html: loginHtml, url: LOGIN_URL });
+    return mockResponse({ html: DASHBOARD_HTML, url: 'https://kaya.cse.kiit.ac.in/dashboard/' });
+  };
+  try {
+    const data = await syncKaya('user@example.com', 'hunter2');
+    assert.equal(data.classes.length, 2);
+    assert.match(calls[1].init.body, /csrfmiddlewaretoken=csrf-token-reversed/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('syncKaya extracts CSRF token with extra attributes between name and value', async () => {
+  const calls = [];
+  const originalFetch = globalThis.fetch;
+  const loginHtml = `
+    <form method="post">
+      <input type="hidden" name="csrfmiddlewaretoken" id="csrf_token" value="csrf-token-with-attrs">
+    </form>
+  `;
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url, init });
+    if (init?.method === 'GET') return mockResponse({ html: loginHtml, url: LOGIN_URL });
+    return mockResponse({ html: DASHBOARD_HTML, url: 'https://kaya.cse.kiit.ac.in/dashboard/' });
+  };
+  try {
+    const data = await syncKaya('user@example.com', 'hunter2');
+    assert.equal(data.classes.length, 2);
+    assert.match(calls[1].init.body, /csrfmiddlewaretoken=csrf-token-with-attrs/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('syncKaya reports login failed when the page contains invalid credentials text', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    if (init?.method === 'GET') {
+      return mockResponse({ html: LOGIN_HTML, url: LOGIN_URL });
+    }
+    return mockResponse({
+      html: '<form><input name="password" type="password"><p>Invalid username or password.</p></form>',
+      url: LOGIN_URL,
+    });
+  };
+  try {
+    await assert.rejects(
+      () => syncKaya('user@example.com', 'wrong-password'),
+      (error) => error instanceof KayaSyncError && error.code === 'AUTH' && /login failed/i.test(error.message),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('syncKaya reports a changed login page when no CSRF token is present', async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () => mockResponse({ html: '<form></form>', url: LOGIN_URL });

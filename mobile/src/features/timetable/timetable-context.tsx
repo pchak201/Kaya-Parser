@@ -75,14 +75,31 @@ const emptyData: TimetableData = {
   classes: [],
 };
 
+const PROFILE_FIELDS: (keyof TimetableData)[] = [
+  'student_name',
+  'email',
+  'roll_number',
+  'section',
+  'semester',
+  'academic_session',
+  'year',
+  'term',
+  'timetable_published',
+  'last_updated',
+];
+
+/** Minimal runtime guard: ensures cached data is an object with expected profile fields. */
+function isTimetableData(value: unknown): value is TimetableData {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const obj = value as Record<string, unknown>;
+  if (!Array.isArray(obj.classes)) return false;
+  return PROFILE_FIELDS.every((key) => obj[key] === undefined || typeof obj[key] === 'string');
+}
+
 function formatCampus(campus?: string) {
   const clean = campus?.trim().toUpperCase() ?? '';
   if (!clean) return '';
   return /^\d+$/.test(clean) ? `C${clean}` : clean;
-}
-
-function classIdentity(item: TimetableClass) {
-  return `${item.day}|${item.time}|${item.room}|${item.course_name}`;
 }
 
 const REMINDER_CHANNEL_ID = 'class-reminders';
@@ -211,7 +228,7 @@ export function TimetableProvider({ children }: { children: React.ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'offline' | 'error'>('idle');
   const [needsLogin, setNeedsLogin] = useState(false);
-  const [credentials, setCredentials] = useState<{ username: string; password: string } | null>(null);
+  const [username, setUsername] = useState<string | null>(null);
   const [loginVisible, setLoginVisible] = useState(false);
   const [remindersEnabled, setReminders] = useState(false);
   const [reminderMinutes, setReminderMinutesState] = useState<5 | 10 | 15>(10);
@@ -278,7 +295,8 @@ export function TimetableProvider({ children }: { children: React.ReactNode }) {
     await SecureStore.setItemAsync(USERNAME_KEY, cleanUsername);
     await SecureStore.setItemAsync(PASSWORD_KEY, password);
     if (session !== sessionVersion.current) return;
-    setCredentials({ username: cleanUsername, password });
+    // Password is kept only in SecureStore, never in React state.
+    setUsername(cleanUsername);
     setNeedsLogin(false);
     setLoginVisible(false);
   }, [syncWithCredentials]);
@@ -301,15 +319,17 @@ export function TimetableProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const refresh = useCallback(async () => {
-    if (!credentials) throw new Error(strings.errors.sync.loginRequired);
-    await syncWithCredentials(credentials.username, credentials.password);
-  }, [credentials, syncWithCredentials]);
+    if (!username) throw new Error(strings.errors.sync.loginRequired);
+    const password = await SecureStore.getItemAsync(PASSWORD_KEY);
+    if (!password) throw new Error(strings.errors.sync.loginRequired);
+    await syncWithCredentials(username, password);
+  }, [username, syncWithCredentials]);
 
   const logout = useCallback(async () => {
     sessionVersion.current += 1;
     activeSync.current = 0;
     lastForegroundSync.current = 0;
-    setCredentials(null);
+    setUsername(null);
     setCustomClasses([]);
     setData(emptyData);
     setNeedsLogin(false);
@@ -383,8 +403,10 @@ export function TimetableProvider({ children }: { children: React.ReactNode }) {
   const updateCustomClass = useCallback(async (id: string, input: CustomClassInput) => {
     const campus = formatCampus(input.campus);
     const room = campus ? `${campus}-${input.room.trim()}` : input.room.trim();
-    const nextCustomClasses = customClasses.map((item) => (item.custom_id === id || classIdentity(item) === id) ? {
+    const nextCustomClasses = customClasses.map((item) => (item.custom_id === id) ? {
       ...item,
+      is_custom: true,
+      type: 'CUSTOM',
       course: input.courseCode?.trim() || strings.personalClass.defaultCourse,
       course_name: input.courseName.trim(),
       faculty: input.faculty?.trim() || strings.personalClass.defaultFaculty,
@@ -398,7 +420,7 @@ export function TimetableProvider({ children }: { children: React.ReactNode }) {
   }, [customClasses, data, remindersEnabled, reminderMinutes]);
 
   const deleteCustomClass = useCallback(async (id: string) => {
-    const nextCustomClasses = customClasses.filter((item) => item.custom_id !== id && classIdentity(item) !== id);
+    const nextCustomClasses = customClasses.filter((item) => item.custom_id !== id);
     setCustomClasses(nextCustomClasses);
     await AsyncStorage.setItem(CUSTOM_CLASSES_KEY, JSON.stringify(nextCustomClasses));
     if (remindersEnabled) await scheduleReminders({ ...data, classes: [...data.classes, ...nextCustomClasses] }, reminderMinutes);
@@ -413,7 +435,7 @@ export function TimetableProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let mounted = true;
     (async () => {
-      const [savedData, username, password, savedReminders, savedReminderMinutes, savedCustomClasses] = await Promise.all([
+      const [savedData, storedUsername, storedPassword, savedReminders, savedReminderMinutes, savedCustomClasses] = await Promise.all([
         AsyncStorage.getItem(DATA_KEY),
         SecureStore.getItemAsync(USERNAME_KEY),
         SecureStore.getItemAsync(PASSWORD_KEY),
@@ -423,15 +445,23 @@ export function TimetableProvider({ children }: { children: React.ReactNode }) {
       ]);
 
       if (!mounted) return;
-      if (username && password) {
+      if (storedUsername) {
         if (savedData) {
-          try { setData(JSON.parse(savedData) as TimetableData); } catch { /* empty fallback */ }
+          try {
+            const parsed = JSON.parse(savedData);
+            if (isTimetableData(parsed)) {
+              setData(parsed);
+            } else {
+              setData(emptyData);
+            }
+          } catch { setData(emptyData); }
         }
-        setCredentials({ username, password });
+        // Password is kept only in SecureStore, never in React state.
+        setUsername(storedUsername);
       } else {
         setData(emptyData);
       }
-      setReminders(savedReminders === 'true' && !!username && !!password);
+      setReminders(savedReminders === 'true' && !!storedUsername && !!storedPassword);
       const parsedReminderMinutes = Number(savedReminderMinutes);
       if (parsedReminderMinutes === 5 || parsedReminderMinutes === 10 || parsedReminderMinutes === 15) {
         setReminderMinutesState(parsedReminderMinutes);
@@ -462,13 +492,17 @@ export function TimetableProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (!ready || !credentials) return;
+    if (!ready || !username) return;
     // Intentionally sync once when credentials are restored or changed, not
     // whenever a callback dependency such as custom classes changes.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    syncWithCredentials(credentials.username, credentials.password).catch(() => {});
+    // Password is fetched from SecureStore so it never lives in React state.
+    (async () => {
+      const password = await SecureStore.getItemAsync(PASSWORD_KEY);
+      if (!password) return;
+      syncWithCredentials(username, password).catch(() => {});
+    })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, credentials]);
+  }, [ready, username]);
 
   useEffect(() => {
     if (!ready) return;
@@ -482,21 +516,23 @@ export function TimetableProvider({ children }: { children: React.ReactNode }) {
   }, [ready, checkNotificationPermission]);
 
   useEffect(() => {
-    if (!ready || !credentials) return;
-    const onAppStateChange = (nextState: AppStateStatus) => {
+    if (!ready || !username) return;
+    const onAppStateChange = async (nextState: AppStateStatus) => {
       if (nextState !== 'active' || Date.now() - lastForegroundSync.current < 30_000) return;
       lastForegroundSync.current = Date.now();
-      syncWithCredentials(credentials.username, credentials.password).catch(() => {});
+      const password = await SecureStore.getItemAsync(PASSWORD_KEY);
+      if (!password) return;
+      syncWithCredentials(username, password).catch(() => {});
     };
     const subscription = AppState.addEventListener('change', onAppStateChange);
     return () => subscription.remove();
-  }, [ready, credentials, syncWithCredentials]);
+  }, [ready, username, syncWithCredentials]);
 
   const classes = useMemo(() => [...data.classes, ...customClasses], [data.classes, customClasses]);
   const value = useMemo(() => ({
-    data, ready, syncing, error, syncStatus, syncNotice, needsLogin, hasCredentials: credentials !== null, loginVisible, remindersEnabled, reminderMinutes, notificationPermissionDenied, classes,
+    data, ready, syncing, error, syncStatus, syncNotice, needsLogin, hasCredentials: username !== null, loginVisible, remindersEnabled, reminderMinutes, notificationPermissionDenied, classes,
     login, showLogin, hideLogin, refresh, logout, setRemindersEnabled, setReminderMinutes, addCustomClass, updateCustomClass, deleteCustomClass, clearCustomClasses,
-  }), [data, ready, syncing, error, syncStatus, syncNotice, needsLogin, credentials, loginVisible, remindersEnabled, reminderMinutes, notificationPermissionDenied, classes, login, showLogin, hideLogin, refresh, logout, setRemindersEnabled, setReminderMinutes, addCustomClass, updateCustomClass, deleteCustomClass, clearCustomClasses]);
+  }), [data, ready, syncing, error, syncStatus, syncNotice, needsLogin, username, loginVisible, remindersEnabled, reminderMinutes, notificationPermissionDenied, classes, login, showLogin, hideLogin, refresh, logout, setRemindersEnabled, setReminderMinutes, addCustomClass, updateCustomClass, deleteCustomClass, clearCustomClasses]);
 
   return <TimetableContext.Provider value={value}>{children}</TimetableContext.Provider>;
 }

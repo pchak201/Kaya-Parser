@@ -2,11 +2,11 @@
   "name": "mobile",
   "version": "0.1.0",
   "main": "expo-router/entry",
+  "type": "module",
   "dependencies": {
     "@react-native-async-storage/async-storage": "2.2.0",
     "expo": "~58.1.5",
     "expo-blur": "~58.0.7",
-    "expo-calendar": "~58.0.8",
     "expo-constants": "~58.0.16",
     "expo-haptics": "~58.0.8",
     "expo-linking": "~58.0.18",
